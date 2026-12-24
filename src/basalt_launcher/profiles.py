@@ -10,18 +10,70 @@ Implemented by Agent A2. IMPORTANT Basalt rules (serve/config.py:300-365):
 
 from __future__ import annotations
 
+import json
+import os
+import re
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from basalt_launcher import config_io, paths
 from basalt_launcher.types import EnvironmentProfile, ModelRecipe
 
 if TYPE_CHECKING:
     from basalt_launcher.flags_catalog import FlagCatalog
 
+_MODEL_OPTIONS = frozenset({
+    "max-running",
+    "kv-pool",
+    "vision",
+    "vision-exe",
+    "vision-cache-mib",
+    "media-cache",
+    "gpu",
+    "gpu-mode",
+    "gpu-share",
+    "fit-max-tokens",
+    "grammar",
+    "idle-unload",
+    "idle-sleep",
+    "temperature",
+    "top-p",
+    "top-k",
+    "min-p",
+    "presence-penalty",
+    "frequency-penalty",
+    "repetition-penalty",
+    "penalty-last-n",
+    "seed",
+    "min-free-vram-mib",
+    "reasoning-effort",
+    "reasoning-budget-tokens",
+    "reasoning-wrap-up",
+    "thinking-loop-tokens",
+    "thinking-max-codeblocks",
+    "video-max-tokens",
+    "answer-room",
+})
+
+MODEL_OPTIONS = _MODEL_OPTIONS
+
+_API_KEY_KEYS = frozenset({"api-key", "api_key", "api-key-file"})
+_MODEL_RESERVED = frozenset({"model", "alias", "api-key", "api_key", "api-key-file"})
+_GPU_MODES = frozenset({"peer", "split", "tensor", "pool"})
+
 
 def slugify(text: str) -> str:
     """Lowercase ASCII slug: non-alphanumeric runs -> single '-', stripped of '-' at ends."""
-    raise NotImplementedError
+    slug = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+    return slug or "profile"
+
+
+def _abs_model_path(model: str, base: Path) -> str:
+    p = Path(model)
+    if not p.is_absolute():
+        p = base / p
+    return os.path.normpath(os.path.abspath(str(p)))
 
 
 def build_config(profile: EnvironmentProfile, base_dir: Path | str | None = None) -> dict[str, Any]:
@@ -30,16 +82,65 @@ def build_config(profile: EnvironmentProfile, base_dir: Path | str | None = None
     - Pure dict output; never mutates profile.
     - server: profile.server entries filtered to pure server keys (keep host etc. when
       caller passes unknown keys through untouched so FlagCatalog validation can report them;
-      exclude "model", "alias", api-key-like keys, and the 30 MODEL_OPTIONS keys if moved to engine).
+      exclude "model", "alias", api-key-like keys, and the 30 MODEL_OPTIONS keys).
+      Convenience: any MODEL_OPTIONS misplaced in profile.server are moved into
+      engine so emitted configs never get server.<model-option> errors. When the
+      same key also exists in profile.engine, profile.engine wins.
       Always set server["port"] = int(profile.port).
       If profile.lazy is not None set server["lazy"] = profile.lazy; if profile.mock_engine
       set server["mock-engine"] = True.
-    - engine: profile.engine (exclude model/alias).
+    - engine: profile.engine (exclude model/alias and api-key-like keys), plus any
+      MODEL_OPTIONS moved out of profile.server.
     - models[i]: {"model": abs_normalized_path} (resolved against base_dir or profile.basalt_root
-      or cwd for relative paths), plus "alias" if recipe.alias non-empty, plus recipe.overrides
-      (excluding model/alias keys). Never inject default overrides not present in recipe.
+      or cwd for relative paths), plus "alias" if recipe.alias non-empty (stripped), plus
+      recipe.overrides (excluding model/alias and api-key-like keys).
+      Never inject default overrides not present in recipe.
     """
-    raise NotImplementedError
+    server = {
+        k: v
+        for k, v in (profile.server or {}).items()
+        if k not in ("model", "alias") and k not in _API_KEY_KEYS and k not in _MODEL_OPTIONS
+    }
+    moved_options = {
+        k: v for k, v in (profile.server or {}).items() if k in _MODEL_OPTIONS
+    }
+    server["port"] = int(profile.port)
+    if profile.lazy is not None:
+        server["lazy"] = profile.lazy
+    if profile.mock_engine:
+        server["mock-engine"] = True
+
+    engine = {
+        k: v
+        for k, v in (profile.engine or {}).items()
+        if k not in ("model", "alias") and k not in _API_KEY_KEYS
+    }
+    merged_engine = {**moved_options, **engine}
+
+    if base_dir is not None:
+        base = Path(base_dir)
+    elif profile.basalt_root:
+        base = Path(profile.basalt_root)
+    else:
+        base = Path.cwd()
+
+    models: list[dict[str, Any]] = []
+    for recipe in profile.models or []:
+        entry: dict[str, Any] = {"model": _abs_model_path(recipe.model, base)}
+        alias = (recipe.alias or "").strip()
+        if alias:
+            entry["alias"] = alias
+        for k, v in (recipe.overrides or {}).items():
+            if k not in _MODEL_RESERVED:
+                entry[k] = v
+        models.append(entry)
+
+    return {
+        "version": 2,
+        "server": server,
+        "engine": merged_engine,
+        "models": models,
+    }
 
 
 def build_launch_command(
@@ -52,11 +153,83 @@ def build_launch_command(
     """Build minimal process-level CLI: [basalt.exe, "serve", "--config", abs_cfg, "--port", str(p)].
 
     Add "--python", python_exe only when python_exe resolves to an existing file
-    (profile.python_exe or <root>/.venv/Scripts/python.exe). Add "--api-key", key only when
-    (api_key or profile.api_key) non-empty. Append list(profile.extra_cli) last.
-    Never add model/engine tuning flags on CLI (they would apply to every model).
+    (profile.python_exe or <root>/.venv/Scripts/python.exe on Windows, .venv/bin/python
+    elsewhere). Add "--api-key", key only when (api_key or profile.api_key) non-empty.
+    Append list(profile.extra_cli) last.
+    Never add model/engine tuning flags or --no-lazy on CLI.
     """
-    raise NotImplementedError
+    root = Path(basalt_root)
+    exe = str(paths.basalt_executable(root))
+    cfg_abs = os.path.abspath(str(config_path))
+    effective_port = port if port is not None else profile.port
+    cmd = [exe, "serve", "--config", cfg_abs, "--port", str(effective_port)]
+
+    if profile.python_exe:
+        py = Path(profile.python_exe)
+    elif os.name == "nt":
+        py = root / ".venv" / "Scripts" / "python.exe"
+    else:
+        py = root / ".venv" / "bin" / "python"
+    if py.is_file():
+        cmd.extend(["--python", str(py)])
+
+    key = api_key if api_key is not None else profile.api_key
+    if key:
+        cmd.extend(["--api-key", key])
+
+    cmd.extend(str(a) for a in (profile.extra_cli or []))
+    return cmd
+
+
+def _prefixed(prefix: str, message: str) -> str:
+    msg = str(message)
+    return msg if msg.startswith(prefix) else f"{prefix}{msg}"
+
+
+def _to_int(value: Any, default: int | None = None) -> int | None:
+    if isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _card_set(gpu_value: Any) -> frozenset[int] | None:
+    s = str(gpu_value if gpu_value is not None else "").strip().lower()
+    if not s or s == "all":
+        return None
+    nums: set[int] = set()
+    for tok in s.split(","):
+        t = tok.strip()
+        if not t.isdigit():
+            return None
+        nums.add(int(t))
+    return frozenset(nums) if nums else None
+
+
+def _has_disjoint_subset(card_sets: list[frozenset[int] | None], k: int) -> bool:
+    if k <= 0:
+        return True
+    n = len(card_sets)
+    if k > n:
+        return False
+
+    def search(start: int, chosen: list[frozenset[int]]) -> bool:
+        if len(chosen) == k:
+            return True
+        if n - start < k - len(chosen):
+            return False
+        for i in range(start, n):
+            cs = card_sets[i]
+            if cs is None:
+                continue
+            if all(cs.isdisjoint(other) for other in chosen):
+                if search(i + 1, chosen + [cs]):
+                    return True
+        return False
+
+    return search(0, [])
 
 
 def validate_profile(
@@ -67,29 +240,184 @@ def validate_profile(
     """Return list of human-readable English error strings (empty list = valid).
 
     platform_name defaults to sys.platform ("win32" on Windows). Checks:
-    - models non-empty; unique non-empty aliases when set (and non-empty effective names);
-      model paths non-empty.
+    - models non-empty; unique non-empty explicit aliases when set (case-sensitive)
+      and non-empty effective names; model paths non-empty.
     - 1 <= profile.port <= 65535.
     - placement + value validation via flags.validate_section_values for server, engine,
       and each recipe.overrides ("model" with recipe.arch). Also flag api-key in any block.
     - gpu != "auto"; comma-separated multi-gpu string without gpu-mode (entry override
-      falling back to profile.engine) -> error. gpu-mode given with single numeric gpu -> error
-      only when obvious (leave single-card peer/split judgment to config check; document choice).
+      falling back to profile.engine) -> error. gpu-mode given with a single numeric gpu
+      -> error (obvious mismatch only); gpu-mode must be peer/split/tensor/pool when set.
     - max-loaded-models (profile.server.get("max-loaded-models", 1)): when > 1 verify that
       at least max-loaded-models recipes have pairwise disjoint card sets (card set from
-      gpu override or profile.engine.get("gpu", "0"); "all" expands to visible cards unknown
-      -> treat "all" as colliding with any other multi-loaded model set). Error message names
-      overlapping GPUs/models and suggests max-loaded-models=1 swap mode.
-    - model-cache-mib truthy: error on platform_name == "win32"; also error if len(models) < 2.
-    - disk/KV streaming rules when entry sets "kv-disk" or effective kv-resident > 0:
-      effective kv (entry override -> engine -> "int8" check) must be int8 for kv-disk/kv-resident
-      disk KV rules (only enforce INT8 for kv-disk; kv-resident needs INT8 for disk path when
-      kv-disk is set), effective max-running must be 1, kv-disk must support recipe arch via
-      flags.supports_arch("kv-disk", arch), and kv-resident >= max(20480, spec * 2056) using
-      integer spec (entry override -> engine -> 0; use max(spec, 10) window factor when spec < 10
-      per min(10*2056)=20480 rule -> minimum max(20480, max(spec,0)*2056)).
+      gpu override or profile.engine.get("gpu", "0"), plus numbered vision override card;
+      "all" or unparseable gpu -> treated as colliding with any other set). Also error when
+      max-loaded-models exceeds model count. Error names overlapping GPUs and suggests
+      max-loaded-models=1 swap mode or separate GPUs.
+    - model-cache-mib truthy: error on win32/nt; also error if len(models) < 2.
+    - disk/KV streaming rules when an entry sets truthy "kv-disk" or effective "kv-resident" > 0:
+      (a) for kv-disk, effective kv (entry override else profile.engine.get("kv")) must be
+          exactly "int8" (case-insensitive), and flags.supports_arch("kv-disk", arch) True;
+      (b) for kv-disk or kv-resident > 0, effective max-running (entry override else
+          profile.engine.get("max-running", 1)) must equal 1;
+      (c) when kv-disk is truthy, effective kv-resident (entry override else
+          profile.engine.get("kv-resident") or 0) must be >= max(20480, spec * 2056) where
+          spec is max(0, int(entry override "spec" if present else profile.engine.get("spec") or 0)).
     """
-    raise NotImplementedError
+    errors: list[str] = []
+    plat = platform_name if platform_name is not None else sys.platform
+    is_windows = plat in ("win32", "nt") or (platform_name is None and os.name == "nt")
+    engine_cfg = profile.engine or {}
+    server_cfg = profile.server or {}
+    recipes = list(profile.models or [])
+
+    if not recipes:
+        errors.append("models list must not be empty: configure at least one model")
+
+    seen_aliases: dict[str, int] = {}
+    for i, recipe in enumerate(recipes):
+        label = (recipe.alias or "").strip() or f"models[{i}]"
+        model_path = str(recipe.model or "").strip()
+        if not model_path:
+            errors.append(f"{label}: model path must not be empty")
+        eff_name = (recipe.alias or "").strip() or (Path(recipe.model).name if model_path else "")
+        if not eff_name:
+            errors.append(f"{label}: effective model name must not be empty")
+        alias = (recipe.alias or "").strip()
+        if alias:
+            if alias in seen_aliases:
+                errors.append(
+                    f"duplicate alias '{alias}' on models[{seen_aliases[alias]}] and models[{i}]"
+                )
+            else:
+                seen_aliases[alias] = i
+
+    port = _to_int(profile.port)
+    if port is None or not (1 <= port <= 65535):
+        errors.append(f"port must be between 1 and 65535 (got {profile.port!r})")
+
+    for msg in flags.validate_section_values("server", server_cfg):
+        errors.append(_prefixed("server: ", msg))
+    for msg in flags.validate_section_values("engine", engine_cfg):
+        errors.append(_prefixed("engine: ", msg))
+    for section_name, block in (("server", server_cfg), ("engine", engine_cfg)):
+        for bad_key in sorted(_API_KEY_KEYS & set(block)):
+            errors.append(
+                f"{section_name}: '{bad_key}' is not allowed in config files; use --api-key on CLI"
+            )
+
+    for i, recipe in enumerate(recipes):
+        label = (recipe.alias or "").strip() or f"models[{i}]"
+        ov = recipe.overrides or {}
+        for msg in flags.validate_section_values("model", ov, arch=recipe.arch or None):
+            errors.append(_prefixed(f"model '{label}': ", msg))
+        for bad_key in sorted(_API_KEY_KEYS & set(ov)):
+            errors.append(
+                f"model '{label}': '{bad_key}' is not allowed in config files; use --api-key on CLI"
+            )
+
+        gpu_val = ov.get("gpu", engine_cfg.get("gpu", "0"))
+        gpu_str = str(gpu_val if gpu_val is not None else "").strip()
+        gm_val = ov.get("gpu-mode", engine_cfg.get("gpu-mode"))
+        gm_str = str(gm_val).strip() if gm_val is not None else ""
+
+        if gpu_str.lower() == "auto":
+            errors.append(
+                f"model '{label}': gpu 'auto' is not allowed; specify explicit card numbers"
+            )
+        if gm_str:
+            if gm_str.lower() not in _GPU_MODES:
+                errors.append(
+                    f"model '{label}': gpu-mode '{gm_str}' invalid; expected one of "
+                    "peer, split, tensor, pool"
+                )
+            if gpu_str.isdigit():
+                errors.append(
+                    f"gpu-mode requires two or more cards (model '{label}' has gpu '{gpu_str}')"
+                )
+        tokens = [t.strip() for t in gpu_str.split(",") if t.strip()]
+        if len(tokens) >= 2 and not gm_str:
+            errors.append(
+                f"gpu-mode is required when gpu names two or more cards ({label})"
+            )
+
+    mlm = _to_int(server_cfg.get("max-loaded-models", 1), default=1)
+    if mlm is not None and mlm > 1:
+        if mlm > len(recipes):
+            errors.append(
+                f"max-loaded-models={mlm} exceeds total models ({len(recipes)})"
+            )
+        else:
+            card_sets: list[frozenset[int] | None] = []
+            gpu_descs: list[str] = []
+            for recipe in recipes:
+                ov = recipe.overrides or {}
+                gv = ov.get("gpu", engine_cfg.get("gpu", "0"))
+                cs = _card_set(gv)
+                vision = ov.get("vision")
+                if cs is not None and vision is not None:
+                    vs = str(vision).strip()
+                    if vs.isdigit() and vs.lower() not in ("dynamic", "cpu", "off"):
+                        cs = cs | frozenset({int(vs)})
+                card_sets.append(cs)
+                gpu_descs.append(str(gv))
+            if not _has_disjoint_subset(card_sets, mlm):
+                errors.append(
+                    f"max-loaded-models={mlm} with {len(recipes)} models requires {mlm} models "
+                    f"with pairwise disjoint GPUs, but GPUs overlap (gpu values: {', '.join(gpu_descs)}); "
+                    "set max-loaded-models = 1 for router swap mode or assign separate GPUs"
+                )
+
+    cache_mib = server_cfg.get("model-cache-mib") or any(
+        (r.overrides or {}).get("model-cache-mib") for r in recipes
+    )
+    if cache_mib:
+        if is_windows:
+            errors.append(
+                "RAM model parking (model-cache-mib) is refused on Windows; use Linux or disable it"
+            )
+        if len(recipes) < 2:
+            errors.append("model-cache-mib requires at least two configured models")
+
+    for i, recipe in enumerate(recipes):
+        label = (recipe.alias or "").strip() or f"models[{i}]"
+        ov = recipe.overrides or {}
+        kv_disk = ov.get("kv-disk", engine_cfg.get("kv-disk"))
+        kv_disk_on = bool(kv_disk)
+        kv_res_raw = ov.get("kv-resident", engine_cfg.get("kv-resident") or 0)
+        kv_res = _to_int(kv_res_raw, default=0) or 0
+        if not (kv_disk_on or kv_res > 0):
+            continue
+
+        if kv_disk_on:
+            kv_eff = str(ov.get("kv", engine_cfg.get("kv", "")) or "").strip().lower()
+            if kv_eff != "int8":
+                errors.append(
+                    f"model '{label}': kv-disk requires kv='int8' (effective kv is '{kv_eff or 'unset'}')"
+                )
+            if not flags.supports_arch("kv-disk", recipe.arch or None):
+                errors.append(
+                    f"model '{label}': kv-disk is not supported on arch '{recipe.arch or 'unknown'}'"
+                )
+
+        mr_raw = ov.get("max-running", engine_cfg.get("max-running", 1))
+        mr_val = _to_int(mr_raw, default=None)
+        if mr_val != 1:
+            errors.append(
+                f"model '{label}': disk/KV streaming (kv-disk / kv-resident) requires max-running = 1 "
+                f"(got {mr_raw!r})"
+            )
+
+        if kv_disk_on:
+            spec_raw = ov["spec"] if "spec" in ov else (engine_cfg.get("spec") or 0)
+            spec = max(0, _to_int(spec_raw, default=0) or 0)
+            minimum = max(20480, spec * 2056)
+            if kv_res < minimum:
+                errors.append(
+                    f"model '{label}': kv-disk requires kv-resident >= {minimum} (got {kv_res})"
+                )
+
+    return list(dict.fromkeys(errors))
 
 
 class ProfileStore:
@@ -99,41 +427,236 @@ class ProfileStore:
         from basalt_launcher import paths
 
         self.directory = Path(directory) if directory is not None else paths.profiles_dir()
+        self.directory.mkdir(parents=True, exist_ok=True)
 
     def list(self, seed: bool = True) -> list[EnvironmentProfile]:
         """Return profiles sorted by (not builtin, name.lower()). If seed and directory has
-        no files yet and seed=True, create builtin starter profiles from current config if available."""
-        raise NotImplementedError
+        no *.json files yet and seed=True, create builtin starter profiles from current config
+        if available (otherwise a generic multi-model swap template)."""
+        if seed and not any(self.directory.glob("*.json")):
+            self._seed_builtins()
+        out: list[EnvironmentProfile] = []
+        for f in sorted(self.directory.glob("*.json")):
+            if not f.is_file():
+                continue
+            try:
+                data = json.loads(f.read_text(encoding="utf-8-sig"))
+                if not isinstance(data, dict):
+                    continue
+                p = EnvironmentProfile.from_dict(data)
+            except Exception:
+                continue
+            if not p.id:
+                p.id = f.stem
+            out.append(p)
+        out.sort(key=lambda p: (not p.builtin, p.name.lower()))
+        return out
+
+    def _seed_builtins(self) -> None:
+        root = paths.resolve_basalt_root()
+        imported: EnvironmentProfile | None = None
+        if root is not None:
+            cfg_file = Path(root) / "basalt_config.json"
+            if cfg_file.is_file():
+                try:
+                    p = self.profile_from_config(
+                        "Current basalt_config.json",
+                        cfg_file,
+                        profile_id="imported-current-config",
+                    )
+                    p.builtin = True
+                    p.tags = ["builtin"]
+                    imported = p
+                except Exception:
+                    imported = None
+        if imported is not None:
+            self.save(imported)
+            if imported.models:
+                variants = [
+                    (
+                        "qwen4-35b-a3b-stable-256k",
+                        "Stable 256K (recommended)",
+                        "Long-document headroom and balanced speed.",
+                        {"vram-reserve-mib": 1792, "spec": 6},
+                        262144,
+                    ),
+                    (
+                        "qwen4-35b-a3b-speed-256k",
+                        "Speed 256K (sweet spot)",
+                        "Lower VRAM reserve and deeper speculative decoding for throughput.",
+                        {"vram-reserve-mib": 1280, "spec": 8},
+                        262144,
+                    ),
+                    (
+                        "qwen4-long-context-512k",
+                        "Long Context 512K",
+                        "512K context window for very long documents.",
+                        {"vram-reserve-mib": 2048, "spec": 4},
+                        524288,
+                    ),
+                ]
+                for pid, pname, desc, eng, ctx in variants:
+                    vp = EnvironmentProfile.from_dict(imported.to_dict())
+                    vp.id = pid
+                    vp.name = pname
+                    vp.description = desc
+                    vp.engine = dict(eng)
+                    vp.tags = ["builtin"]
+                    vp.builtin = True
+                    for recipe in vp.models:
+                        ov = dict(recipe.overrides or {})
+                        ov["max-context"] = ctx
+                        recipe.overrides = ov
+                    self.save(vp)
+            return
+
+        template = EnvironmentProfile(
+            id="multi-model-swap-template",
+            name="Multi-model Swap (same GPU)",
+            description=(
+                "Template: edit the model path to a real .basalt file before launching. "
+                "Loads one model at a time on the same GPU (router swap mode)."
+            ),
+            tags=["builtin", "template"],
+            builtin=True,
+            server={"max-loaded-models": 1},
+            models=[ModelRecipe(model="MODEL_PATH.basalt", alias="model-a")],
+        )
+        self.save(template)
 
     def get(self, profile_id_or_name: str) -> EnvironmentProfile | None:
-        """Find by exact id, slugified name, or case-insensitive name."""
-        raise NotImplementedError
+        """Find by exact id, slugified id, or case-insensitive name."""
+        raw_key = str(profile_id_or_name or "")
+        key = raw_key.strip()
+        if not key:
+            return None
+        profs = self.list(seed=False)
+        for p in profs:
+            if p.id == raw_key or p.id == key:
+                return p
+        skey = slugify(key)
+        for p in profs:
+            if slugify(p.id) == skey:
+                return p
+        for p in profs:
+            if p.name.lower() == key.lower():
+                return p
+        return None
 
     def save(self, profile: EnvironmentProfile) -> Path:
         """Persist profile to <directory>/<profile.id>.json (assign slug id from name if empty)."""
-        raise NotImplementedError
+        self.directory.mkdir(parents=True, exist_ok=True)
+        if not profile.id:
+            profile.id = slugify(profile.name)
+        else:
+            profile.id = slugify(profile.id)
+        dest = self.directory / f"{profile.id}.json"
+        text = json.dumps(profile.to_dict(), indent=2, ensure_ascii=True) + "\n"
+        config_io.atomic_write_text(dest, text)
+        return dest
 
     def delete(self, profile_id: str) -> bool:
-        raise NotImplementedError
+        p = self.get(profile_id)
+        if p is None:
+            return False
+        f = self.directory / f"{p.id}.json"
+        if not f.is_file():
+            return False
+        try:
+            f.unlink(missing_ok=True)
+        except OSError:
+            return False
+        return True
 
     def duplicate(self, profile_id: str, new_name: str) -> EnvironmentProfile:
-        raise NotImplementedError
+        src = self.get(profile_id)
+        if src is None:
+            raise ValueError(f"Profile not found: {profile_id}")
+        dup = EnvironmentProfile.from_dict(src.to_dict())
+        base_id = slugify(new_name)
+        new_id = base_id
+        counter = 2
+        while (self.directory / f"{new_id}.json").exists():
+            new_id = f"{base_id}-{counter}"
+            counter += 1
+        dup.id = new_id
+        dup.name = new_name
+        dup.builtin = False
+        self.save(dup)
+        return dup
 
     def import_file(self, path: Path | str) -> EnvironmentProfile:
-        raise NotImplementedError
+        data = config_io.load_jsonc(path)
+        prof = EnvironmentProfile.from_dict(data)
+        base_id = slugify(prof.id or prof.name)
+        candidate = base_id
+        if self.get(candidate) is not None or (self.directory / f"{candidate}.json").exists():
+            candidate = f"{base_id}-imported"
+            counter = 2
+            while (
+                self.get(candidate) is not None
+                or (self.directory / f"{candidate}.json").exists()
+            ):
+                candidate = f"{base_id}-imported-{counter}"
+                counter += 1
+        prof.id = candidate
+        prof.builtin = False
+        self.save(prof)
+        return prof
 
     def export_file(self, profile_id: str, path: Path | str) -> Path:
-        raise NotImplementedError
+        p = self.get(profile_id)
+        if p is None:
+            raise ValueError(f"Profile not found: {profile_id}")
+        dest = Path(path)
+        text = json.dumps(p.to_dict(), indent=2, ensure_ascii=True) + "\n"
+        config_io.atomic_write_text(dest, text)
+        return dest
 
     def profile_from_config(self, name: str, config_path: Path | str, profile_id: str | None = None) -> EnvironmentProfile:
         """Import an existing v2 JSONC config into an EnvironmentProfile (config_io.load_jsonc).
         relative model paths in config resolve against config_path.parent to absolute paths.
         Port taken from server.port (default 8080), server dict omits port. basalt_root = config parent if bin/ there."""
-        raise NotImplementedError
+        raw = config_io.load_jsonc(config_path)
+        server_raw = dict(raw.get("server") or {})
+        port = int(server_raw.pop("port", 8080))
+        engine = dict(raw.get("engine") or {})
+        cfg_parent = Path(config_path).resolve().parent
+
+        models: list[ModelRecipe] = []
+        for e in raw.get("models") or []:
+            if not isinstance(e, dict):
+                continue
+            model_str = str(e.get("model") or "")
+            abs_model = _abs_model_path(model_str, cfg_parent)
+            alias = str(e.get("alias") or "")
+            overrides = {k: v for k, v in e.items() if k not in ("model", "alias")}
+            models.append(ModelRecipe(model=abs_model, alias=alias, overrides=overrides))
+
+        basalt_root = str(cfg_parent) if (cfg_parent / "bin").is_dir() else str(cfg_parent)
+        return EnvironmentProfile(
+            id=profile_id or slugify(name),
+            name=name,
+            basalt_root=basalt_root,
+            port=port,
+            server=server_raw,
+            engine=engine,
+            models=models,
+            builtin=False,
+        )
 
     def write_environment_config(
         self, profile: EnvironmentProfile, dest_path: Path | str | None = None
     ) -> Path:
         """Write build_config(profile) JSON (indent=2, UTF-8) atomically and return path.
         Default destination: paths.environments_dir() / f"{profile.id}.json"."""
-        raise NotImplementedError
+        dest = (
+            Path(dest_path)
+            if dest_path is not None
+            else paths.environments_dir() / f"{profile.id}.json"
+        )
+        base_dir = Path(profile.basalt_root) if profile.basalt_root else dest.parent
+        cfg = build_config(profile, base_dir=base_dir)
+        text = json.dumps(cfg, indent=2, ensure_ascii=True) + "\n"
+        config_io.atomic_write_text(dest, text)
+        return Path(dest).resolve()
