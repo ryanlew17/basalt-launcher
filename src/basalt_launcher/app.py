@@ -14,9 +14,11 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.events import Key
-from textual.screen import ModalScreen
+from textual.notifications import SeverityLevel
+from textual.screen import ModalScreen, Screen
 from rich.text import Text
 from textual.widgets import ContentSwitcher, Input, Select, Static, Tab, Tabs, TextArea
+from textual.widgets._toast import ToastRack
 
 from basalt_launcher import paths
 from basalt_launcher.api import BasaltClient
@@ -30,6 +32,7 @@ from basalt_launcher.screens.models import ModelsView
 from basalt_launcher.screens.requests import RequestsView
 from basalt_launcher.screens.system import SystemView
 from basalt_launcher.theme import load_global_css, register_themes
+from basalt_launcher.toasts import MainScreen, polish_toast_rack
 from basalt_launcher.types import RuntimeSnapshot, clean_error_message
 from basalt_launcher.widgets import StatusBadge, render_key_hints
 
@@ -309,11 +312,44 @@ class BasaltLauncherApp(App):
 
             threading.Thread(target=_clip, name="clip-copy", daemon=True).start()
 
-    def notify_info(self, message: str) -> None:
+    def get_default_screen(self) -> Screen:
+        return MainScreen(id="_default")
+
+    def notify(
+        self,
+        message: str,
+        *,
+        title: str = "",
+        severity: SeverityLevel = "information",
+        timeout: float | None = None,
+        markup: bool = False,
+    ) -> None:
+        super().notify(message, title=title, severity=severity, timeout=timeout, markup=markup)
+
+    def _refresh_notifications(self) -> None:
+        try:
+            screen = self.screen
+        except Exception:
+            return
+        rack = next((child for child in screen.children if isinstance(child, ToastRack)), None)
+        if rack is not None:
+            polish_toast_rack(rack)
+            self.call_later(rack.show, self._notifications)
+
+    def notify_info(
+        self,
+        message: str,
+        severity: SeverityLevel = "information",
+        title: str = "",
+        timeout: float = 3.5,
+    ) -> None:
         clean = clean_error_message(message, 160)
+        sev: SeverityLevel = severity if severity in ("information", "warning", "error") else "information"
+        clean_title = clean_error_message(title, 48) if title else ""
+
         def _do() -> None:
             try:
-                self.notify(clean, timeout=3)
+                self.notify(clean, title=clean_title, severity=sev, timeout=timeout, markup=False)
             except Exception:
                 pass
 

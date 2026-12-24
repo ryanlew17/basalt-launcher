@@ -128,8 +128,13 @@ Other `AppContext` methods:
 - `self.app.flag_catalog_for(root=None) -> FlagCatalog`
 - `self.app.switch_instance(id_or_None)`, `self.app.switch_root(root: Path | str)`
 - `self.app.copy_text(text: str)` (copies to clipboard; never raises)
-- `self.app.notify_info(message: str)` (shows short sanitized ASCII toast <=160 chars; do NOT pass long
-  multi-line logs here - open a modal or write into a scrollable panel for long details!)
+- `self.app.notify_info(message: str, severity="information", title="", timeout=3.5)` (shows short
+  sanitized ASCII toast <=160 chars with `markup=False`; do NOT pass long multi-line logs here - open a
+  modal or write into a scrollable panel for long details!). Toasts float top-right (`y=6`, right
+  gutter 2) on a non-docked `ModernToastRack` (or polished rack on modals) so they never reflow main
+  layout or cover bottom buttons/key hints, with slide/fade enter and fade-out exit animations.
+  Direct `app.notify(...)` also defaults to `markup=False` in `BasaltLauncherApp` - never rely on Rich
+  markup tags in toast messages.
 - `self.app.open_url(url: str)` (opens browser via `webbrowser.open`; fakes record `ctx.opened_urls`)
 - `self.app.open_prompt_lab()` and `self.app.open_benchmark()` (open modal overlays; in tests on
   `FakeAppContext` they just increment `ctx.prompt_lab_calls` / `ctx.benchmark_calls` so you can test

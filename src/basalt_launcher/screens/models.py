@@ -1324,7 +1324,7 @@ class ModelsView(Widget):
             self.app.notify_info(short)
         except Exception:
             try:
-                self.notify(short)
+                self.notify(short, markup=False)
             except Exception:
                 pass
 

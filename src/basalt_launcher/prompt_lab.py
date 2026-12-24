@@ -411,7 +411,7 @@ class PromptLabModal(ModalScreen[None]):
             self.app.notify_info(msg)
         except Exception:
             try:
-                self.notify(msg)
+                self.notify(msg, markup=False)
             except Exception:
                 pass
 
@@ -1051,7 +1051,7 @@ class BenchmarkModal(ModalScreen[None]):
             self.app.notify_info(msg)
         except Exception:
             try:
-                self.notify(msg)
+                self.notify(msg, markup=False)
             except Exception:
                 pass
 

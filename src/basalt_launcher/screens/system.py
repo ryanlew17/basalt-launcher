@@ -430,7 +430,7 @@ class SystemView(Widget):
         if callable(notify_info):
             notify_info(clean)
         else:
-            self.notify(clean)
+            self.notify(clean, markup=False)
 
     def _config_path(self) -> Path:
         current_iid = getattr(self.app, "current_instance_id", None)

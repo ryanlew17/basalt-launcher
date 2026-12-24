@@ -794,18 +794,87 @@ ConfirmModal, ChoiceModal, HelpModal, TextPromptModal, FormModal, KeyValueEditMo
     color: $text-muted;
 }
 
-/* Toast notifications: compact and never cover half the screen */
+/* Toast notifications: top-right below header/tabs, compact and animated */
 ToastRack {
-    width: 64;
-    max-width: 48%;
+    dock: none;
+    layer: _toastrack;
+    margin: 0;
+    padding: 0;
+    width: auto;
+    height: auto;
+    max-width: 60;
+    max-height: 24;
     align-horizontal: right;
+    background: transparent;
+    overflow: hidden hidden;
+    visibility: visible;
+}
+
+ToastHolder {
+    width: auto;
+    height: auto;
+    margin: 0 0 1 0;
+    padding: 0;
+    align-horizontal: right;
+    background: transparent;
+    visibility: visible;
+}
+
+ToastHolder:last-child {
+    margin-bottom: 0;
 }
 
 Toast {
-    width: 100%;
-    max-height: 5;
-    border: solid #3b4d6b;
+    width: auto;
+    min-width: 24;
+    max-width: 58;
+    height: auto;
+    margin: 0;
+    padding: 0 1;
+    border: solid #2e3c54;
     background: #1b2536;
+    color: #e6edf7;
+    text-style: none;
+    text-opacity: 1;
+}
+
+Toast.-information {
+    border: solid #26485c;
+    border-left: solid #2dd4bf;
+    background: #152330;
+}
+
+Toast.-warning {
+    border: solid #6b5422;
+    border-left: solid #fbbf24;
+    background: #251f13;
+}
+
+Toast.-error {
+    border: solid #6e2f3e;
+    border-left: solid #fb7185;
+    background: #281720;
+}
+
+Toast:hover {
+    background: #223044;
+}
+
+Toast > .toast--title {
+    text-style: bold;
+    color: #e6edf7;
+}
+
+Toast.-information > .toast--title {
+    color: #5eead4;
+}
+
+Toast.-warning > .toast--title {
+    color: #fcd34d;
+}
+
+Toast.-error > .toast--title {
+    color: #fb7185;
 }
 
 /* Shared toolbar heights: keep controls aligned at 3 rows */
