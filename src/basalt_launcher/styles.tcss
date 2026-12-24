@@ -6,11 +6,11 @@ Screen {
 /* Reusable cards and meters */
 StatCard {
     height: auto;
-    min-height: 7;
-    border: round $primary 50%;
+    min-height: 5;
+    border: round $primary 45%;
     background: $surface;
     padding: 0 1;
-    margin: 0 1 1 0;
+    margin: 0 1 0 0;
 }
 
 StatCard .stat-title {
@@ -20,8 +20,7 @@ StatCard .stat-title {
 }
 
 StatCard .stat-value {
-    height: auto;
-    min-height: 1;
+    height: 1;
     color: $foreground;
     text-style: bold;
 }
@@ -29,7 +28,7 @@ StatCard .stat-value {
 StatCard .stat-value.ok { color: $success; }
 StatCard .stat-value.warn { color: $warning; }
 StatCard .stat-value.error { color: $error; }
-StatCard .stat-value.accent { color: $accent; }
+StatCard .stat-value.accent { color: $primary; }
 
 StatCard .stat-sub {
     height: auto;
@@ -38,17 +37,17 @@ StatCard .stat-sub {
 }
 
 StatCard Sparkline {
-    height: 2;
+    height: 1;
     margin-top: 0;
 }
 
 GpuCard {
     height: auto;
-    min-height: 7;
+    min-height: 4;
     border: round $secondary 40%;
     background: $surface;
     padding: 0 1;
-    margin: 0 1 1 0;
+    margin: 0 1 0 0;
 }
 
 GpuCard .gpu-name {
@@ -63,7 +62,8 @@ GpuCard .gpu-sub {
 }
 
 MeterBar {
-    height: 3;
+    height: 2;
+    layout: vertical;
 }
 
 MeterBar .meter-head {
@@ -72,20 +72,27 @@ MeterBar .meter-head {
 }
 
 MeterBar .meter-title {
-    width: 1fr;
+    width: auto;
     height: 1;
     color: $text-muted;
+    margin-right: 2;
 }
 
 MeterBar .meter-text {
-    width: auto;
+    width: 1fr;
     height: 1;
     color: $foreground;
+    text-align: right;
 }
 
 MeterBar ProgressBar {
+    width: 1fr;
     height: 1;
     margin: 0;
+}
+
+ProgressBar {
+    width: 1fr;
 }
 
 StatusBadge {
@@ -96,10 +103,10 @@ StatusBadge {
     color: $foreground;
 }
 
-StatusBadge.badge-ok { background: $success 25%; color: $success; }
-StatusBadge.badge-warn { background: $warning 25%; color: $warning; }
-StatusBadge.badge-error { background: $error 25%; color: $error; }
-StatusBadge.badge-accent { background: $primary 25%; color: $primary; }
+StatusBadge.badge-ok { background: $success 22%; color: $success; }
+StatusBadge.badge-warn { background: $warning 22%; color: $warning; }
+StatusBadge.badge-error { background: $error 22%; color: $error; }
+StatusBadge.badge-accent { background: $primary 22%; color: $primary; }
 StatusBadge.badge-muted { background: $boost; color: $text-muted; }
 
 .panel {
@@ -124,24 +131,36 @@ DataTable > .datatable--header {
     background: $panel;
 }
 
-Input, Select {
-    margin-bottom: 0;
-}
-
-/* Modals */
+/* Modal dialogs: fixed header, 1fr scroll body, fixed button bar */
 ConfirmModal, ChoiceModal, HelpModal, TextPromptModal, FormModal, KeyValueEditModal {
     align: center middle;
-    background: $background 60%;
+    background: $background 65%;
 }
 
 .modal-dialog {
-    width: 70;
-    max-width: 92%;
+    width: 76;
+    max-width: 94%;
     height: auto;
-    max-height: 85%;
+    max-height: 88%;
     background: $surface;
     border: round $primary;
     padding: 1 2;
+    layout: vertical;
+}
+
+.modal-dialog.tall-dialog {
+    height: 86%;
+}
+
+.tall-dialog > .modal-title {
+    height: auto;
+    max-height: 3;
+}
+
+.tall-dialog > VerticalScroll,
+.tall-dialog > .form-scroll {
+    height: 1fr;
+    max-height: 100%;
 }
 
 .modal-title {
@@ -153,25 +172,29 @@ ConfirmModal, ChoiceModal, HelpModal, TextPromptModal, FormModal, KeyValueEditMo
 
 .modal-message {
     height: auto;
-    max-height: 12;
+    max-height: 10;
     margin-bottom: 1;
 }
 
 .modal-buttons {
-    height: auto;
+    height: 3;
     align-horizontal: right;
+    align-vertical: middle;
     margin-top: 1;
 }
 
 .modal-buttons Button {
-    margin-left: 2;
+    height: 3;
     min-width: 10;
+    margin-left: 2;
+    margin-top: 0;
+    margin-bottom: 0;
 }
 
 .modal-error {
     color: $error;
     height: auto;
-    min-height: 0;
+    max-height: 3;
 }
 
 .modal-help {
@@ -179,15 +202,15 @@ ConfirmModal, ChoiceModal, HelpModal, TextPromptModal, FormModal, KeyValueEditMo
     height: auto;
 }
 
-#choice-list {
+#help-body {
     height: auto;
-    max-height: 22;
-    border: round $boost;
+    width: 100%;
 }
 
-#help-scroll {
+#choice-list {
     height: auto;
-    max-height: 26;
+    max-height: 18;
+    border: round $boost;
 }
 
 #prompt-input {
@@ -196,12 +219,29 @@ ConfirmModal, ChoiceModal, HelpModal, TextPromptModal, FormModal, KeyValueEditMo
 
 .form-scroll {
     height: auto;
-    max-height: 24;
+    max-height: 22;
+}
+
+.tall-dialog .form-scroll {
+    height: 1fr;
 }
 
 .form-field {
     height: auto;
     margin-bottom: 1;
+}
+
+.form-field Label {
+    height: 1;
+}
+
+.form-field Input, .form-field Select {
+    height: 3;
+    width: 100%;
+}
+
+.form-field Checkbox {
+    height: 3;
 }
 
 .form-label {
@@ -213,4 +253,16 @@ ConfirmModal, ChoiceModal, HelpModal, TextPromptModal, FormModal, KeyValueEditMo
 .form-help {
     height: auto;
     color: $text-muted;
+}
+
+/* Toast notifications: compact and never cover half the screen */
+ToastRack {
+    width: 64;
+    max-width: 48%;
+    align-horizontal: right;
+}
+
+Toast {
+    width: 100%;
+    max-height: 5;
 }

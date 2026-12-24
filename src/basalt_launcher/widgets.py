@@ -75,8 +75,8 @@ class MeterBar(Vertical):
 
     def compose(self) -> ComposeResult:
         with Horizontal(classes="meter-head"):
-            yield Label(self._title, classes="meter-title")
-            yield Static("", classes="meter-text")
+            yield Static(self._title, classes="meter-title", markup=False)
+            yield Static("", classes="meter-text", markup=False)
         bar = ProgressBar(total=self._total or 100.0, show_percentage=False, show_eta=False)
         yield bar
 

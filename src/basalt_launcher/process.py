@@ -903,8 +903,12 @@ class ManagedInstance:
         return self.start(profile=profile, mock=mock, detach=False, timeout=timeout)
 
     def client(self, timeout: float | None = None):
-        """Return a BasaltClient for this instance (caller closes or cached client reused)."""
+        """Return the supervisor's shared poller client for this instance. Do not close it."""
         return self.supervisor.client_for(self.info.instance_id, timeout=timeout)
+
+    def new_client(self, timeout: float | None = None):
+        """Return a private BasaltClient for this instance; caller owns and must close() it."""
+        return self.supervisor.new_client(self.info.instance_id, timeout=timeout)
 
     def read_startup_log_tail(self, max_lines: int = 200) -> list[str]:
         path: Path | None = None
@@ -1054,18 +1058,15 @@ class InstanceSupervisor:
         return raw
 
     def client_for(self, instance_id: str, timeout: float | None = None) -> BasaltClient:
+        """Return the shared poller client for an instance. Never closes in-use clients on timeout change.
+
+        Callers must NOT close the returned shared client. For foreground control actions or
+        longer timeouts use new_client() and close that private client yourself.
+        """
         inst = self.get_instance(instance_id)
         info = inst.info
-        t = float(timeout) if timeout is not None else 2.0
-        key = (info.instance_id, info.connect_host, info.port, info.web_port, info.host, self.api_key, t)
+        key = (info.instance_id, info.connect_host, info.port, info.web_port, info.host, self.api_key)
         with self._lock:
-            for k in list(self._clients):
-                if k[0] == key[0] and k != key:
-                    old = self._clients.pop(k)
-                    try:
-                        old.close()
-                    except Exception:
-                        pass
             if key not in self._clients:
                 self._clients[key] = BasaltClient(
                     host=info.connect_host,
@@ -1073,9 +1074,26 @@ class InstanceSupervisor:
                     web_port=info.web_port,
                     web_host=info.host,
                     api_key=self.api_key,
-                    timeout=t,
+                    timeout=2.0,
                 )
             return self._clients[key]
+
+    def new_client(self, instance_id: str | None = None, timeout: float | None = None) -> BasaltClient:
+        """Create a brand-new private BasaltClient for one caller/action. Caller must close() it.
+
+        Isolating foreground control calls from the shared background polling client prevents
+        background refreshes from closing sockets in the middle of user actions.
+        """
+        inst = self.get_instance(instance_id)
+        info = inst.info
+        return BasaltClient(
+            host=info.connect_host,
+            port=info.port,
+            web_port=info.web_port,
+            web_host=info.host,
+            api_key=self.api_key,
+            timeout=float(timeout) if timeout is not None else 5.0,
+        )
 
     def close(self) -> None:
         """Close cached HTTP clients and release resources. Never stops running servers."""

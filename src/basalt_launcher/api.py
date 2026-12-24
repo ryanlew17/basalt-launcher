@@ -266,8 +266,8 @@ class BasaltClient:
             payload=data,
         )
 
-    def health(self) -> dict[str, Any]:
-        code, data = self.request_json("GET", "/health")
+    def health(self, timeout: float | None = None) -> dict[str, Any]:
+        code, data = self.request_json("GET", "/health", timeout=timeout)
         if 200 <= code < 300 and isinstance(data, dict):
             return data
         if code == 503 and isinstance(data, dict) and (
@@ -281,15 +281,15 @@ class BasaltClient:
             payload=data,
         )
 
-    def status(self) -> dict[str, Any]:
-        return self._call_json("GET", "/status")
+    def status(self, timeout: float | None = None) -> dict[str, Any]:
+        return self._call_json("GET", "/status", timeout=timeout)
 
-    def v1_status(self) -> dict[str, Any]:
-        return self._call_json("GET", "/v1/status")
+    def v1_status(self, timeout: float | None = None) -> dict[str, Any]:
+        return self._call_json("GET", "/v1/status", timeout=timeout)
 
-    def models(self) -> list[dict[str, Any]]:
+    def models(self, timeout: float | None = None) -> list[dict[str, Any]]:
         """GET /v1/models -> list from "data" (or "models" fallback)."""
-        data = self._call_json("GET", "/v1/models")
+        data = self._call_json("GET", "/v1/models", timeout=timeout)
         if isinstance(data, dict):
             items = data.get("data")
             if isinstance(items, list):
@@ -299,39 +299,39 @@ class BasaltClient:
                 return items
         return []
 
-    def props(self) -> dict[str, Any]:
-        return self._call_json("GET", "/props")
+    def props(self, timeout: float | None = None) -> dict[str, Any]:
+        return self._call_json("GET", "/props", timeout=timeout)
 
-    def slots(self) -> list[Any]:
-        data = self._call_json("GET", "/slots")
+    def slots(self, timeout: float | None = None) -> list[Any]:
+        data = self._call_json("GET", "/slots", timeout=timeout)
         if isinstance(data, list):
             return data
         if isinstance(data, dict) and isinstance(data.get("slots"), list):
             return data["slots"]
         return []
 
-    def metrics(self, model: str | None = None) -> dict[str, Any]:
+    def metrics(self, model: str | None = None, timeout: float | None = None) -> dict[str, Any]:
         path = "/metrics" if model is None else f"/metrics?model={quote(model, safe='')}"
-        return self._call_json("GET", path)
+        return self._call_json("GET", path, timeout=timeout)
 
-    def monitor(self, request_id: str | None = None) -> dict[str, Any]:
+    def monitor(self, request_id: str | None = None, timeout: float | None = None) -> dict[str, Any]:
         path = (
             "/api/monitor"
             if request_id is None
             else f"/api/monitor?id={quote(request_id, safe='')}"
         )
-        return self._call_json("GET", path)
+        return self._call_json("GET", path, timeout=timeout)
 
-    def logs(self, after: int | None = None, limit: int = 300) -> dict[str, Any]:
+    def logs(self, after: int | None = None, limit: int = 300, timeout: float | None = None) -> dict[str, Any]:
         params: dict[str, Any] = {}
         if after is not None:
             params["after"] = after
         params["limit"] = int(limit)
-        return self._call_json("GET", f"/api/logs?{urlencode(params)}")
+        return self._call_json("GET", f"/api/logs?{urlencode(params)}", timeout=timeout)
 
-    def config_read(self, revision: str | None = None) -> dict[str, Any]:
+    def config_read(self, revision: str | None = None, timeout: float | None = None) -> dict[str, Any]:
         body = {} if revision is None else {"revision": revision}
-        return self._call_json("POST", "/api/config/read", body=body)
+        return self._call_json("POST", "/api/config/read", body=body, timeout=timeout)
 
     def config_check(self, text: str) -> dict[str, Any]:
         return self._call_json(

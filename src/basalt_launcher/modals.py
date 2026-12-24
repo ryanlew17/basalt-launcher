@@ -129,16 +129,27 @@ class HelpModal(ModalScreen[None]):
         self._extra_text = extra_text
 
     def compose(self) -> ComposeResult:
+        import textwrap
+
+        key_width = 16
+        desc_width = 50
         rows = []
         for key, desc in self._shortcut_rows:
-            rows.append(f"  {key:<16}  {desc}")
+            wrapped = textwrap.wrap(str(desc), width=desc_width) or [""]
+            first = f"{str(key):<{key_width}}  {wrapped[0]}"
+            rows.append(first)
+            for cont in wrapped[1:]:
+                rows.append(f"{'':<{key_width}}  {cont}")
         body = "\n".join(rows) if rows else "  Use Tab to move focus, arrows to navigate, Enter to activate."
         if self._extra_text:
-            body = body + "\n\n" + self._extra_text
-        with Vertical(classes="modal-dialog"):
-            yield Static(self._modal_title, classes="modal-title")
+            extra_lines: list[str] = []
+            for para in str(self._extra_text).split("\n"):
+                extra_lines.extend(textwrap.wrap(para, width=key_width + 2 + desc_width) or [""])
+            body = body + "\n\n" + "\n".join(extra_lines)
+        with Vertical(classes="modal-dialog tall-dialog"):
+            yield Static(self._modal_title, classes="modal-title", markup=False)
             with VerticalScroll(id="help-scroll"):
-                yield Static(body)
+                yield Static(body, markup=False, id="help-body")
             with Horizontal(classes="modal-buttons"):
                 yield Button("Close", id="close", variant="primary")
 
@@ -254,8 +265,8 @@ class FormModal(ModalScreen[dict[str, Any] | None]):
         self._validate = validate
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="modal-dialog"):
-            yield Static(self._title, classes="modal-title")
+        with Vertical(classes="modal-dialog tall-dialog"):
+            yield Static(self._title, classes="modal-title", markup=False)
             with VerticalScroll(classes="form-scroll"):
                 for f in self._fields:
                     with Vertical(classes="form-field"):
@@ -271,7 +282,7 @@ class FormModal(ModalScreen[dict[str, Any] | None]):
                                     opts.append((str(o), o))
                             vals = [v for _, v in opts]
                             sel_value = f.value if f.value in vals else (vals[0] if vals and f.value is None else Select.NULL)
-                            yield Select(opts, value=sel_value, allow_blank=True, id=f"field-{f.key}")
+                            yield Select(opts, value=sel_value, allow_blank=True, prompt="(unset)", id=f"field-{f.key}")
                         else:
                             text_val = "" if f.value is None else str(f.value)
                             yield Input(value=text_val, placeholder=f.placeholder, id=f"field-{f.key}")

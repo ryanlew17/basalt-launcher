@@ -5,18 +5,22 @@ from __future__ import annotations
 import os
 import subprocess
 import threading
+import time
 import webbrowser
 from pathlib import Path
 from typing import Any
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, ContentSwitcher, Footer, Select, Static, Tab, Tabs
+from textual.containers import Horizontal
+from textual.events import Key
+from textual.screen import ModalScreen
+from textual.widgets import ContentSwitcher, Input, Select, Static, Tab, Tabs, TextArea
 
 from basalt_launcher import paths
-from basalt_launcher.process import InstanceSupervisor
+from basalt_launcher.api import BasaltClient
 from basalt_launcher.modals import ChoiceModal, HelpModal
+from basalt_launcher.process import InstanceSupervisor
 from basalt_launcher.profiles import ProfileStore
 from basalt_launcher.screens.dashboard import DashboardView
 from basalt_launcher.screens.launch import LaunchView
@@ -25,7 +29,7 @@ from basalt_launcher.screens.models import ModelsView
 from basalt_launcher.screens.requests import RequestsView
 from basalt_launcher.screens.system import SystemView
 from basalt_launcher.theme import load_global_css, register_themes
-from basalt_launcher.types import RuntimeSnapshot
+from basalt_launcher.types import RuntimeSnapshot, clean_error_message
 from basalt_launcher.widgets import StatusBadge
 
 TAB_DEFINITIONS: list[tuple[str, str, str, str]] = [
@@ -38,27 +42,19 @@ TAB_DEFINITIONS: list[tuple[str, str, str, str]] = [
 ]
 
 THEME_CYCLE = ["basalt-dark", "dracula", "nord", "catppuccin-mocha", "tokyo-night"]
+GLOBAL_VIEW_EXCLUDE = {"1", "2", "3", "4", "5", "6", "o", "t", "q", "question_mark", "slash_question"}
 
 
 class BasaltLauncherApp(App):
     """Standalone terminal manager for one or more Basalt servers."""
 
     CSS = load_global_css() + """
-    BasaltLauncherApp {
-        background: $background;
-    }
-
-    #app-topbar {
-        height: auto;
-        dock: top;
-        background: $surface;
-        border-bottom: solid $primary;
-    }
-
     #header-main {
         height: 3;
+        width: 1fr;
         layout: horizontal;
         align-vertical: middle;
+        background: $surface;
         padding: 0 1;
     }
 
@@ -66,19 +62,20 @@ class BasaltLauncherApp(App):
         width: auto;
         text-style: bold;
         color: $primary;
-        padding-right: 2;
+        padding-right: 1;
     }
 
     #header-version {
         width: auto;
         color: $text-muted;
-        padding-right: 2;
+        margin-right: 2;
     }
 
     #root-label {
         width: 1fr;
         color: $secondary;
         text-overflow: ellipsis;
+        margin-right: 2;
     }
 
     #global-instance-select {
@@ -87,20 +84,19 @@ class BasaltLauncherApp(App):
     }
 
     #global-status-badge {
-        margin-left: 1;
+        margin-left: 2;
         margin-right: 1;
     }
 
     #global-toks {
-        width: auto;
-        min-width: 12;
+        width: 14;
         color: $success;
         text-style: bold;
     }
 
     #nav-tabs {
         height: 3;
-        dock: top;
+        width: 1fr;
     }
 
     #main-switcher {
@@ -108,8 +104,13 @@ class BasaltLauncherApp(App):
         height: 1fr;
     }
 
-    Footer {
-        dock: bottom;
+    #keybar {
+        height: 1;
+        width: 1fr;
+        background: $panel;
+        color: $foreground;
+        padding: 0 1;
+        text-overflow: ellipsis;
     }
     """
 
@@ -147,9 +148,9 @@ class BasaltLauncherApp(App):
         self._flags: dict[str, Any] = {}
         self._last_snap: RuntimeSnapshot | None = None
         self._tick_running = False
-        self._initializing = False
-        self._syncing_inst_select = False
         self._quitting = False
+        self._switching_tab = False
+        self._inst_select_guard_until = 0.0
         self.active_view_id = "view-dashboard"
         register_themes(self)
 
@@ -162,15 +163,14 @@ class BasaltLauncherApp(App):
         self._root = Path(value).expanduser().resolve()
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="app-topbar"):
-            with Horizontal(id="header-main"):
-                yield Static("Basalt Launcher", id="app-title", markup=False)
-                yield Static("", id="header-version", markup=False)
-                yield Static(str(self._root), id="root-label", markup=False)
-                yield Select([("All instances", "__all__")], value="__all__", allow_blank=False, compact=True, id="global-instance-select")
-                yield StatusBadge("Starting", "muted", id="global-status-badge")
-                yield Static("", id="global-toks", markup=False)
-            yield Tabs(*(Tab(label, id=nav_id) for _, nav_id, _, label in TAB_DEFINITIONS), id="nav-tabs")
+        with Horizontal(id="header-main"):
+            yield Static("Basalt Launcher", id="app-title", markup=False)
+            yield Static("", id="header-version", markup=False)
+            yield Static(str(self._root), id="root-label", markup=False)
+            yield Select([("All instances", "__all__")], value="__all__", allow_blank=False, compact=True, id="global-instance-select")
+            yield StatusBadge("Stopped", "muted", id="global-status-badge")
+            yield Static("", id="global-toks", markup=False)
+        yield Tabs(*(Tab(label, id=nav_id) for _, nav_id, _, label in TAB_DEFINITIONS), id="nav-tabs")
         with ContentSwitcher(initial="view-dashboard", id="main-switcher"):
             yield DashboardView(id="view-dashboard")
             yield ModelsView(id="view-models")
@@ -178,30 +178,24 @@ class BasaltLauncherApp(App):
             yield RequestsView(id="view-requests")
             yield LogsView(id="view-logs")
             yield SystemView(id="view-system")
-        yield Footer()
+        yield Static("", id="keybar", markup=False)
 
     def on_mount(self) -> None:
         self.title = "Basalt Launcher"
-        self.query_one("#main-switcher", ContentSwitcher).current = "view-dashboard"
         try:
-            default_info = self.supervisor.get_instance(None).info
             if self.current_instance_id is None:
-                self.current_instance_id = default_info.instance_id
+                self.current_instance_id = self.supervisor.get_instance(None).info.instance_id
         except Exception:
-            pass
+            if self.current_instance_id is None:
+                self.current_instance_id = "default"
         self._refresh_instance_select_options()
-
-        tabs = self.query_one("#nav-tabs", Tabs)
-        tabs.active = "nav-dashboard"
-        self.query_one("#main-switcher", ContentSwitcher).current = "view-dashboard"
-
-        for vid in ("view-requests", "view-logs"):
-            v = self.query_one(f"#{vid}")
-            setter = getattr(v, "set_active", None)
-            if callable(setter):
-                setter(False)
-
-        self._initializing = True
+        self._switching_tab = True
+        try:
+            self.query_one("#nav-tabs", Tabs).active = "nav-dashboard"
+            self.query_one("#main-switcher", ContentSwitcher).current = "view-dashboard"
+        finally:
+            self._switching_tab = False
+        self._activate_view("view-dashboard", move_focus=True)
         self.set_interval(2.0, self._schedule_header_tick)
         self.run_worker(self._initial_bootstrap, thread=True, name="bootstrap")
         self._schedule_header_tick()
@@ -210,14 +204,26 @@ class BasaltLauncherApp(App):
     # AppContext services
     # ------------------------------------------------------------------
 
+    def _resolve_client_instance_id(self, instance_id: str | None = None) -> str:
+        iid = instance_id if instance_id is not None else self.current_instance_id
+        if iid is not None:
+            return str(iid)
+        return str(self.supervisor.get_instance(None).info.instance_id)
+
     def current_client(self, timeout: float | None = None):
-        iid = self.current_instance_id
-        if iid is None:
-            iid = self.supervisor.get_instance(None).info.instance_id
-        return self.supervisor.get_instance(iid).client(timeout=timeout)
+        """Shared poller client for current instance (do NOT close)."""
+        return self.supervisor.client_for(self._resolve_client_instance_id(), timeout=timeout)
 
     def client_for(self, instance_id: str, timeout: float | None = None):
-        return self.supervisor.get_instance(instance_id).client(timeout=timeout)
+        return self.supervisor.client_for(instance_id, timeout=timeout)
+
+    def new_client(self, instance_id: str | None = None, timeout: float | None = None) -> BasaltClient:
+        """Private caller-owned client; caller MUST close() it in finally. Safe for control actions."""
+        iid = self._resolve_client_instance_id(instance_id)
+        factory = getattr(self.supervisor, "new_client", None)
+        if callable(factory):
+            return factory(iid, timeout=timeout)
+        return BasaltClient(host="127.0.0.1", port=8080, api_key=self.api_key, timeout=timeout or 5.0)
 
     def family_catalog_for(self, root: Path | str | None = None):
         key = str(Path(root).resolve() if root is not None else self._root)
@@ -247,7 +253,7 @@ class BasaltLauncherApp(App):
         try:
             self.supervisor.set_root(p)
         except Exception as exc:
-            self.notify_info(f"Root changed locally (supervisor set_root failed: {exc})")
+            self.notify_info(f"Root changed locally ({clean_error_message(exc, 70)})")
         self.query_one("#root-label", Static).update(str(p))
         try:
             settings = paths.load_settings()
@@ -255,8 +261,6 @@ class BasaltLauncherApp(App):
             paths.save_settings(settings)
         except OSError:
             pass
-        self._families.clear()
-        self._flags.clear()
         self._refresh_instance_select_options()
         self._refresh_all_views()
 
@@ -281,9 +285,10 @@ class BasaltLauncherApp(App):
             threading.Thread(target=_clip, name="clip-copy", daemon=True).start()
 
     def notify_info(self, message: str) -> None:
+        clean = clean_error_message(message, 160)
         def _do() -> None:
             try:
-                self.notify(message, timeout=4)
+                self.notify(clean, timeout=3)
             except Exception:
                 pass
 
@@ -301,8 +306,57 @@ class BasaltLauncherApp(App):
         except Exception as exc:
             self.notify_info(f"Could not open browser: {exc}")
 
+    def open_prompt_lab(self) -> None:
+        from basalt_launcher.prompt_lab import PromptLabModal
+
+        modal = PromptLabModal(
+            root=self._root,
+            client_factory=lambda: self.new_client(timeout=10.0),
+            initial_model=(self._last_snap.models[0].get("id") if self._last_snap and self._last_snap.models else None) or None,
+        )
+        self.push_screen(modal)
+
+    def open_benchmark(self) -> None:
+        from basalt_launcher.prompt_lab import BenchmarkModal
+
+        def _status() -> list[dict[str, Any]]:
+            out: list[dict[str, Any]] = []
+            try:
+                infos = self.supervisor.list_instances()
+            except Exception:
+                infos = []
+            seen_ports: set[int] = set()
+            for info in infos:
+                if info.port in seen_ports:
+                    continue
+                seen_ports.add(info.port)
+                loaded = False
+                running = False
+                c = self.new_client(instance_id=info.instance_id, timeout=1.0)
+                try:
+                    h = c.health(timeout=1.0)
+                    running = h.get("service") == "basalt"
+                    loaded = bool(h.get("loaded")) or bool(h.get("loading"))
+                except Exception:
+                    running = False
+                finally:
+                    try:
+                        c.close()
+                    except Exception:
+                        pass
+                out.append({"instance_id": info.instance_id, "port": info.port, "loaded": loaded, "running": running})
+            return out
+
+        cfg_path = self.supervisor.get_instance(self._resolve_client_instance_id()).info.config_path
+        modal = BenchmarkModal(
+            root=self._root,
+            config_path=cfg_path,
+            server_status_fn=_status,
+        )
+        self.push_screen(modal)
+
     # ------------------------------------------------------------------
-    # Tab and instance selection
+    # Tab, focus, and key routing
     # ------------------------------------------------------------------
 
     def switch_tab(self, name: str) -> None:
@@ -314,11 +368,15 @@ class BasaltLauncherApp(App):
         if not any(view_id == target for _, _, view_id, _ in TAB_DEFINITIONS):
             return
         nav_id = next(nav_id for _, nav_id, view_id, _ in TAB_DEFINITIONS if view_id == target)
-        self.query_one("#main-switcher", ContentSwitcher).current = target
-        self.query_one("#nav-tabs", Tabs).active = nav_id
-        self._activate_view(target)
+        self._switching_tab = True
+        try:
+            self.query_one("#main-switcher", ContentSwitcher).current = target
+            self.query_one("#nav-tabs", Tabs).active = nav_id
+        finally:
+            self._switching_tab = False
+        self._activate_view(target, move_focus=True)
 
-    def _activate_view(self, view_id: str) -> None:
+    def _activate_view(self, view_id: str, move_focus: bool = False) -> None:
         self.active_view_id = view_id
         for _, _, vid, _ in TAB_DEFINITIONS:
             v = self.query_one(f"#{vid}")
@@ -328,22 +386,80 @@ class BasaltLauncherApp(App):
                     setter(vid == view_id)
                 except Exception:
                     pass
-        v = self.query_one(f"#{view_id}")
-        refresher = getattr(v, "refresh_data", None)
-        if callable(refresher):
-            try:
-                refresher()
-            except Exception:
-                pass
+        self._update_keybar()
+        if move_focus:
+            self.call_after_refresh(self._focus_active_view)
+
+    def _focus_active_view(self) -> None:
+        try:
+            view = self.query_one(f"#{self.active_view_id}")
+            focus_fn = getattr(view, "focus_default", None)
+            if callable(focus_fn):
+                focus_fn()
+            if self.focused is None or (self.focused is not view and view not in self.focused.ancestors_with_self):
+                focused_any = False
+                for child in view.query("*"):
+                    if getattr(child, "focusable", False) and child.display and child.visible:
+                        child.focus()
+                        focused_any = True
+                        break
+                if not focused_any and self.focused is not None:
+                    view.can_focus = True
+                    view.focus()
+        except Exception:
+            pass
+
+    def _update_keybar(self) -> None:
+        hints: list[tuple[str, str]] = []
+        try:
+            view = self.query_one(f"#{self.active_view_id}")
+            getter = getattr(view, "key_hints", None)
+            if callable(getter):
+                hints = list(getter() or [])[:7]
+        except Exception:
+            hints = []
+        left = "  ".join(f"{k} {label}" for k, label in hints if label)
+        right = "Ctrl+K Palette  ? Help  q Quit"
+        text = f" {left}   |   {right}" if left else f" 1-6 Tabs   |   {right}"
+        self.query_one("#keybar", Static).update(text)
+
+    def on_key(self, event: Key) -> None:
+        if len(self.screen_stack) > 1 or isinstance(self.screen, ModalScreen):
+            return
+        focused = self.focused
+        if isinstance(focused, (Input, TextArea, Select)):
+            return
+        if event.key == "slash":
+            key = "/"
+        elif event.character and len(event.character) == 1:
+            key = event.character
+        else:
+            return
+        if key in GLOBAL_VIEW_EXCLUDE or key.lower() in {"1", "2", "3", "4", "5", "6"}:
+            return
+        try:
+            view = self.query_one(f"#{self.active_view_id}")
+            handler = getattr(view, "handle_shortcut", None)
+            if callable(handler) and handler(key):
+                event.stop()
+                event.prevent_default()
+                self._update_keybar()
+        except Exception as exc:
+            event.stop()
+            event.prevent_default()
+            self.notify_info(f"Action failed: {clean_error_message(exc)}")
 
     def on_tabs_tab_activated(self, event: Tabs.TabActivated) -> None:
+        if self._switching_tab:
+            return
         tab_id = event.tab.id or ""
         for _, nav_id, view_id, _ in TAB_DEFINITIONS:
             if tab_id == nav_id:
                 switcher = self.query_one("#main-switcher", ContentSwitcher)
                 if switcher.current != view_id:
                     switcher.current = view_id
-                self._activate_view(view_id)
+                if self.active_view_id != view_id or self.focused is None or view_id not in (self.focused.id or ""):
+                    self._activate_view(view_id, move_focus=True)
                 break
 
     def _refresh_instance_select_options(self) -> None:
@@ -354,26 +470,22 @@ class BasaltLauncherApp(App):
             infos = []
         opts: list[tuple[str, str]] = [("All instances", "__all__")]
         for info in infos:
-            label = f"{info.name} ({info.port})"
-            opts.append((label, str(info.instance_id)))
+            opts.append((f"{info.name} ({info.port})", str(info.instance_id)))
         value = "__all__" if self.current_instance_id is None else str(self.current_instance_id)
         if value != "__all__" and all(v != value for _, v in opts):
             opts.append((f"{value} (unregistered)", value))
-        self._syncing_inst_select = True
-        try:
-            sel.set_options(opts)
-            sel.value = value
-        finally:
-            self._syncing_inst_select = False
+        self._inst_select_guard_until = time.monotonic() + 0.4
+        sel.set_options(opts)
+        sel.value = value
 
     def on_select_changed(self, event: Select.Changed) -> None:
         if event.select.id != "global-instance-select":
             return
-        if self._syncing_inst_select:
+        if time.monotonic() < self._inst_select_guard_until:
+            return
+        if event.value != event.select.value or str(event.value) == "Select.NULL":
             return
         val = str(event.value)
-        if val == "Select.NULL" or val == "None":
-            return
         target: str | None = None if val == "__all__" else val
         if target != self.current_instance_id:
             self.current_instance_id = target
@@ -393,30 +505,29 @@ class BasaltLauncherApp(App):
     def _tick_worker(self) -> None:
         try:
             iid = self.current_instance_id
-            if iid is None:
-                snap = None
-            else:
-                snap = self.supervisor.snapshot(iid)
+            snap = self.supervisor.snapshot(iid) if iid is not None else None
             self.call_from_thread(self._apply_header_snapshot, snap)
-        except Exception as exc:
+        except Exception:
             try:
-                self.call_from_thread(self._apply_header_error, str(exc))
+                self.call_from_thread(self._apply_header_error, "Status unavailable")
             except Exception:
                 pass
         finally:
             self._tick_running = False
 
     def _apply_header_snapshot(self, snap: RuntimeSnapshot | None) -> None:
+        if self._quitting:
+            return
         badge = self.query_one("#global-status-badge", StatusBadge)
         toks = self.query_one("#global-toks", Static)
         if snap is None:
-            if self.current_instance_id is None:
-                try:
-                    infos = self.supervisor.list_instances()
-                    badge.update_badge(f"{len(infos)} instance(s)", "accent")
-                    toks.update("all instances")
-                except Exception:
-                    badge.update_badge("All", "accent")
+            try:
+                infos = self.supervisor.list_instances()
+                running_n = sum(1 for i in infos if i.status == "running")
+                badge.update_badge(f"{running_n}/{len(infos)} running", "accent" if running_n else "muted")
+            except Exception:
+                badge.update_badge("All", "accent")
+            toks.update("-")
             return
         self._last_snap = snap
         kind = "muted"
@@ -428,12 +539,10 @@ class BasaltLauncherApp(App):
             kind = "warn"
         label = snap.status or "Stopped"
         badge.update_badge(f"{label} #{snap.port}", kind)
-        tok_txt = f"{snap.tok_s:.1f} tok/s" if isinstance(snap.tok_s, (int, float)) else (f"q:{snap.queued}" if snap.queued else "-")
-        toks.update(tok_txt)
+        toks.update(f"{snap.tok_s:.1f} tok/s" if isinstance(snap.tok_s, (int, float)) else (f"q:{snap.queued}" if snap.queued else "-"))
 
     def _apply_header_error(self, message: str) -> None:
-        badge = self.query_one("#global-status-badge", StatusBadge)
-        badge.update_badge("Status unavailable", "warn")
+        self.query_one("#global-status-badge", StatusBadge).update_badge("Status unavailable", "warn")
 
     def _initial_bootstrap(self) -> None:
         try:
@@ -462,11 +571,11 @@ class BasaltLauncherApp(App):
         def _apply() -> None:
             if self._quitting:
                 return
-            self._initializing = False
             if version_text:
                 self.query_one("#header-version", Static).update(version_text)
             self._refresh_instance_select_options()
             self._refresh_all_views()
+            self._focus_active_view()
             self._schedule_header_tick()
 
         try:
@@ -495,35 +604,34 @@ class BasaltLauncherApp(App):
 
     def action_show_help(self) -> None:
         bindings = [
-            ("1 - 6", "Switch between Overview, Models, Launch, Requests, Logs, System"),
-            ("Ctrl+K / Ctrl+P", "Open fuzzy command palette"),
-            ("F1 / ?", "Show this keyboard help overlay"),
-            ("Tab / Shift+Tab", "Move keyboard focus between panels and controls"),
-            ("j / k or arrows", "Move selection in lists and tables"),
-            ("/", "Focus filter box on Models, Requests and Logs views"),
-            ("Enter", "Open selected item details or actions"),
-            ("Esc", "Close modal / cancel dialog"),
-            ("r / Ctrl+R", "Refresh current view data"),
-            ("o / b", "Open Basalt web console in browser (b on Overview)"),
-            ("t", "Cycle terminal color themes"),
-            ("s", "Stop / start server on Overview; sleep on Models"),
-            ("l / u / w", "Load / Unload / Wake model on Models view"),
-            ("g", "Run --gpu-plan VRAM fit precheck on Models view"),
-            ("e", "Edit selected model entry overrides on Models view"),
-            ("a", "Answer now for thinking request on Requests view"),
-            ("f / p", "Follow / pause buffer on Logs view"),
-            ("q", "Quit launcher (asks before stopping or leaving running servers)"),
+            ("1 - 6", "Switch Overview, Models, Launch, Requests, Logs, System"),
+            ("Ctrl+K / Ctrl+P", "Open command palette"),
+            ("F1 / ?", "Keyboard help (when not typing in an input)"),
+            ("Tab / Shift+Tab", "Move focus between controls"),
+            ("Arrows / Enter", "Navigate list/table rows and activate"),
+            ("Esc", "Close modal or cancel dialog"),
+            ("Ctrl+R", "Refresh the current view"),
+            ("o", "Open Basalt web console in browser"),
+            ("t", "Cycle color theme"),
+            ("q", "Quit launcher (asks what to do when servers are running)"),
         ]
-        extra = "All views support mouse clicks and wheel scrolling. Server processes keep running when you leave the launcher open or closed unless explicitly stopped."
-        self.push_screen(HelpModal(bindings=bindings, title="Basalt Launcher - Keyboard and mouse guide", extra_text=extra))
+        view_hints: list[tuple[str, str]] = []
+        try:
+            v = self.query_one(f"#{self.active_view_id}")
+            hints_fn = getattr(v, "key_hints", None)
+            if callable(hints_fn):
+                view_hints = [(k, f"Current view: {label}") for k, label in (hints_fn() or [])]
+        except Exception:
+            view_hints = []
+        extra = "View-specific keys are shown in the bottom key bar and also listed below when active. All panels support mouse clicks and wheel scrolling. Servers keep running when you close the launcher unless you choose to stop them."
+        self.push_screen(HelpModal(bindings=view_hints + bindings, title="Basalt Launcher - Keyboard and mouse guide", extra_text=extra))
 
     def action_open_web(self) -> None:
-        snap = self._last_snap
-        if snap is not None and snap.web_url:
-            self.open_url(f"{snap.web_url}/")
+        if self._last_snap is not None and self._last_snap.web_url:
+            self.open_url(f"{self._last_snap.web_url}/")
             return
         try:
-            info = self.supervisor.get_instance(self.current_instance_id).info
+            info = self.supervisor.get_instance(self._resolve_client_instance_id()).info
             self.open_url(f"{info.web_url}/")
         except Exception:
             self.notify_info("No instance URL available")
@@ -532,8 +640,7 @@ class BasaltLauncherApp(App):
         available = [t for t in THEME_CYCLE if t in self.available_themes]
         if not available:
             return
-        current = self.theme
-        idx = available.index(current) if current in available else -1
+        idx = available.index(self.theme) if self.theme in available else -1
         self.theme = available[(idx + 1) % len(available)]
         self.notify_info(f"Theme: {self.theme}")
 
@@ -547,7 +654,7 @@ class BasaltLauncherApp(App):
         base = list(super().get_system_commands(screen))
         extra: list[tuple[str, str, Any, bool]] = []
         for short, _, _, label in TAB_DEFINITIONS:
-            extra.append((f"Go to {label[2:]}", f"Switch to tab {short}", lambda s=short: self.switch_tab(s), True))
+            extra.append((f"Go to {label[2:]}", f"Switch to {short} view", lambda s=short: self.switch_tab(s), True))
         try:
             for info in self.supervisor.list_instances():
                 iid = str(info.instance_id)
@@ -561,10 +668,11 @@ class BasaltLauncherApp(App):
             pass
         extra.extend([
             ("Show all instances overview", "Dashboard with all instances", lambda: (self.switch_instance(None), self.switch_tab("dashboard")), True),
-            ("Run Basalt doctor", "Open System tab and run doctor", lambda: self._palette_run_doctor(), True),
-            ("Open web console", "Open server web UI in browser", self.action_open_web, True),
+            ("Open Prompt Lab (test chat)", "Chat with a model to verify generation and Answer Now", self.open_prompt_lab, True),
+            ("Run Benchmark (basalt-bench)", "Run standard benchmark presets (checks GPU is idle)", self.open_benchmark, True),
+            ("Run Basalt doctor", "Open System tab and run doctor", self._palette_run_doctor, True),
+            ("Open web console", "Open Basalt web UI in browser", self.action_open_web, True),
             ("Copy OpenAI API base URL", "Copy current server /v1 URL to clipboard", self._palette_copy_api, True),
-            ("Open configuration file editor", "Edit basalt_config.json with validation", self._palette_edit_config, True),
             ("Refresh all views", "Reload data on every management view", self._refresh_all_views, True),
         ])
         for name in THEME_CYCLE:
@@ -577,27 +685,21 @@ class BasaltLauncherApp(App):
             self.theme = name
 
     def _palette_copy_api(self) -> None:
-        try:
-            self.copy_text(f"{self.current_client().base_url}/v1")
-            self.notify_info("Copied OpenAI API base URL")
-        except Exception as exc:
-            self.notify_info(f"Copy failed: {exc}")
+        snap = self._last_snap
+        url = (snap.api_url if snap else "") or self.current_client().base_url
+        self.copy_text(f"{url}/v1")
+        self.notify_info("Copied OpenAI API base URL")
 
     def _palette_run_doctor(self) -> None:
         self.switch_tab("system")
         sys_view = self.query_one("#view-system", SystemView)
-        self.call_after_refresh(sys_view.run_doctor_check)
-
-    def _palette_edit_config(self) -> None:
-        self.switch_tab("system")
-        sys_view = self.query_one("#view-system", SystemView)
-        self.call_after_refresh(lambda: sys_view.query_one("#btn-open-cfg-editor", Button).press())
+        self.call_after_refresh(getattr(sys_view, "run_doctor_check"))
 
     def action_request_quit(self) -> None:
         if self._quitting:
             return
-        running = self._has_running_instances()
-        if not running:
+        if not self._has_running_instances():
+            self._quitting = True
             self.exit()
             return
         choices = [
@@ -625,6 +727,7 @@ class BasaltLauncherApp(App):
         elif choice == "stop":
             self._quitting = True
             iid = self.current_instance_id
+
             def _stop_then_exit() -> None:
                 try:
                     self.supervisor.stop_instance(iid)
