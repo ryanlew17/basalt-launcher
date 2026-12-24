@@ -64,7 +64,8 @@ Notes:
      ```
    - **macOS / Linux**:
      ```sh
-     uv run basalt-launcher --root "/path/to/basalt"
+     ./basalt-launcher.sh --root "/path/to/basalt"
+     # or: uv run basalt-launcher --root "/path/to/basalt"
      ```
    On the first run, `uv run` automatically creates `.venv` and installs the locked dependencies.
 
@@ -74,6 +75,18 @@ You can omit `--root` if Basalt can be found automatically. Lookup order is:
 2. The `BASALT_ROOT` environment variable.
 3. The root saved in launcher settings (updated when you change root in **System -> Instances & root**).
 4. Sibling folders named `basalt*` next to this project (newest version number first).
+
+## Release archives and version numbers
+
+Basalt Launcher release versions track Basalt's releases: tag `vX.Y.Z` matches Basalt's `vX.Y.Z`,
+and the GitHub Release is titled `Basalt Launcher X.Y.Z`. Just like Basalt's releases, each
+release attaches four platform archives (`windows-x64.zip`, `windows-arm64.zip`,
+`linux-x64.tar.gz`, `linux-arm64.tar.gz`) plus a `release.json` manifest with sizes and SHA-256
+hashes. Each archive contains the launcher source, launch scripts, `pyproject.toml` and `uv.lock`
+(no `.venv` and no user data), so you extract it, run `uv sync` once, and launch it with
+`basalt-launcher.bat` (Windows) or `./basalt-launcher.sh` (Linux/macOS). A matching Basalt
+release is still required separately. Format details are in
+[docs/release-manifest.md](docs/release-manifest.md).
 
 ## A tour of the six views
 
@@ -224,6 +237,7 @@ Run `uv run basalt-launcher <subcommand> --help` for every available flag.
 
 ## Documentation and contributing
 
+- Release packaging and manifest policy: [docs/release-manifest.md](docs/release-manifest.md).
 - User/developer design details:
   - [docs/configuration-and-instances.md](docs/configuration-and-instances.md) - parameter layering, multi-GPU placement, Windows limits, profiles vs raw config, supervision safety.
   - [docs/contracts.md](docs/contracts.md) - verified Basalt HTTP/SSE/control endpoints and backend contracts.

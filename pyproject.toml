@@ -1,6 +1,6 @@
 [project]
 name = "basalt-launcher"
-version = "0.1.0"
+version = "0.11.0"
 description = "Standalone terminal launcher and multi-instance manager for Basalt"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"

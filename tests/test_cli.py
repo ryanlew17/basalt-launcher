@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from basalt_launcher import cli, paths
+from basalt_launcher import __version__, cli, paths
 from basalt_launcher.types import (
     ActionResult,
     ApiError,
@@ -203,7 +203,7 @@ def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc_info:
         cli.main(["--version"])
     assert exc_info.value.code == 0
-    assert "0.1.0" in capsys.readouterr().out
+    assert __version__ in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("root_first", [True, False])

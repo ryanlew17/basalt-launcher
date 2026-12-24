@@ -41,7 +41,9 @@ Python packages (`serve.*` or `tools.*` inside a Basalt release folder).
 | `src/basalt_launcher/toasts.py` | `ModernToastRack`, `MainScreen`, `polish_toast_rack`: non-docked top-right toasts with slide/fade enter and fade-out exit animations. |
 | `src/basalt_launcher/testing.py` | Test-only fakes: `FakeClient`, `FakeManagedInstance`, `FakeSupervisor`, `FakeAppContext`, `HostApp`. |
 | `src/basalt_launcher/__main__.py` | `python -m basalt_launcher` entry point (used by `basalt-launcher.bat`). |
-| `tests/` | Pytest suite (unit, mocked HTTP/process tests, headless Textual Pilot tests, geometry tests, ASCII hygiene). |
+| `tools/` | Release helpers `package_release.py` (platform archives) and `release_manifest.py` (`release.json`), mirroring Basalt's tools. |
+| `basalt-launcher.sh` / `basalt-launcher.bat` | POSIX and Windows launcher scripts (run `uv run python -m basalt_launcher`). |
+| `tests/` | Pytest suite (unit, mocked HTTP/process tests, headless Textual Pilot tests, geometry tests, release tools, ASCII hygiene). |
 | `docs/` | `configuration-and-instances.md` (layering/placement/multi-instance), `contracts.md` (Basalt integration and HTTP contracts), `ui-contracts.md` (UI contracts and data shapes). |
 
 ## 3. Environment and commands
@@ -268,7 +270,25 @@ Optional environment variables for full local coverage:
 - Keep all temporary verification scripts and PNGs outside the repository (system temp folder)
   and delete them when done.
 
-## 9. Documentation map and maintenance
+## 9. Release process (version always tracks Basalt)
+
+- **Version rule**: Basalt Launcher releases use the **same version number as Basalt** for every
+  release. Tag is `vX.Y.Z` (same as Basalt's tag), release title is `Basalt Launcher X.Y.Z`
+  (mirrors Basalt's `Basalt X.Y.Z`), and `pyproject.toml` `version` plus `src/basalt_launcher/__init__.py`
+  `__version__` must both equal `X.Y.Z` (`tests/test_release_tools.py` enforces they match).
+- **Assets mirror Basalt**: four platform archives named
+  `basalt-launcher-<tag>-{linux-arm64.tar.gz,linux-x64.tar.gz,windows-arm64.zip,windows-x64.zip}`
+  (top-level folder `<archive-stem>/`, source + `pyproject.toml` + `uv.lock` + launch scripts + docs,
+  **no `.venv` and no `data/`**) plus `release.json` (`schema: 1` core fields). Do not publish
+  Basalt's `.minisig` name without signing, and never use Basalt's signing key.
+- **Draft-first publish flow** (same as Basalt's `release.yml`): run tests -> commit and push
+  `main` -> create and push annotated tag `vX.Y.Z` -> build the 4 archives and `release.json`
+  with `tools/package_release.py` and `tools/release_manifest.py` -> `gh release create ... --draft`
+  -> upload the 5 explicit asset files -> `gh release edit --draft=false` -> verify 5 uploaded
+  assets and SHA-256 digests -> clean `dist/`.
+- Full format details and copy-paste runbook: `docs/release-manifest.md`.
+
+## 10. Documentation map and maintenance
 
 - `README.md` - human-friendly end-user guide (English, pure ASCII). Update it when user-visible
   commands, shortcuts, views, or setup steps change.
@@ -278,6 +298,8 @@ Optional environment variables for full local coverage:
 - `docs/contracts.md` - Basalt HTTP/SSE/control endpoint contracts and backend client rules.
 - `docs/ui-contracts.md` - View interface, CSS scoping and precedence, design system geometry
   invariants, AppContext API, verified live Basalt data shapes.
+- `docs/release-manifest.md` - version tracking policy, archive contents, `release.json` schema,
+  integrity verification, and step-by-step release runbook.
 
 If you change behavior documented in any of these files, update the corresponding document in
 the same commit.
