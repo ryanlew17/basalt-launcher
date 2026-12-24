@@ -42,7 +42,8 @@ Python packages (`serve.*` or `tools.*` inside a Basalt release folder).
 | `src/basalt_launcher/testing.py` | Test-only fakes: `FakeClient`, `FakeManagedInstance`, `FakeSupervisor`, `FakeAppContext`, `HostApp`. |
 | `src/basalt_launcher/__main__.py` | `python -m basalt_launcher` entry point (used by `basalt-launcher.bat`). |
 | `tools/` | Release helpers `package_release.py` (platform archives) and `release_manifest.py` (`release.json`), mirroring Basalt's tools. |
-| `basalt-launcher.sh` / `basalt-launcher.bat` | POSIX and Windows launcher scripts (run `uv run python -m basalt_launcher`). |
+| `basalt-launcher.sh` / `basalt-launcher.bat` | Linux shell and Windows batch launcher scripts (run `uv run python -m basalt_launcher`). |
+| `THIRD_PARTY_LICENSES` | MIT notices for adapted Basalt concepts (ASCII attribution) and dependency license notes. Never omit from release archives. |
 | `tests/` | Pytest suite (unit, mocked HTTP/process tests, headless Textual Pilot tests, geometry tests, release tools, ASCII hygiene). |
 | `docs/` | `configuration-and-instances.md` (layering/placement/multi-instance), `contracts.md` (Basalt integration and HTTP contracts), `ui-contracts.md` (UI contracts and data shapes). |
 
@@ -71,7 +72,7 @@ is already built):
 UV_PYTHON_DOWNLOADS=never uv run --no-sync pytest -o addopts="" -q
 # Or directly with the project interpreter:
 .venv/Scripts/python.exe -m pytest -o addopts="" -q        # Windows
-.venv/bin/python -m pytest -o addopts="" -q               # macOS / Linux
+.venv/bin/python -m pytest -o addopts="" -q               # Linux
 ```
 
 When piping pytest output in bash, always enable `set -o pipefail` first so `pytest | tail`
@@ -100,6 +101,18 @@ source code, comments, docstrings, string literals, test names, docs, `.bat`, `.
   files from a script, use `p.write_bytes(text.replace("\r\n", "\n").encode("ascii"))` or pass
   `newline="\n"` so files stay LF and diffs do not show whole-file rewrites or trailing `\r`
   whitespace errors. Run `git diff --check` before committing.
+
+### Platform scope and upstream branding
+
+- Supported OS platforms are Windows and Linux only. Basalt requires NVIDIA Blackwell GPUs on
+  Windows or Linux and does not run on macOS; never add macOS build targets, release assets,
+  or macOS installation instructions (keep the word `macOS` only in explicit "not supported" notes).
+- Never copy or bundle Basalt's logo, lockup images (`basalt-lockup-*`), icons, donate graphics, or
+  screenshots, and never present this repository as an official Basalt release. Link upstream
+  Basalt descriptively via `https://github.com/jesdga95/basalt` and credit Jesus Gulfo (`@jesdga95`)
+  and contributors in `README.md` (`Credits` and independence notice). Keep any adapted MIT
+  attribution in `THIRD_PARTY_LICENSES` (pure ASCII `Jesus Gulfo` spelling) and ship
+  `THIRD_PARTY_LICENSES` in every release archive.
 
 ### Git, gitignore, and generated files
 
@@ -275,7 +288,8 @@ Optional environment variables for full local coverage:
 - **Version rule**: Basalt Launcher releases use the **same version number as Basalt** for every
   release. Tag is `vX.Y.Z` (same as Basalt's tag), release title is `Basalt Launcher X.Y.Z`
   (mirrors Basalt's `Basalt X.Y.Z`), and `pyproject.toml` `version` plus `src/basalt_launcher/__init__.py`
-  `__version__` must both equal `X.Y.Z` (`tests/test_release_tools.py` enforces they match).
+  `__version__` must both equal `X.Y.Z`. Always run `uv lock` after changing `version` so
+  `uv.lock`'s editable self-package entry updates too (`tests/test_release_tools.py` checks all three).
 - **Assets mirror Basalt**: four platform archives named
   `basalt-launcher-<tag>-{linux-arm64.tar.gz,linux-x64.tar.gz,windows-arm64.zip,windows-x64.zip}`
   (top-level folder `<archive-stem>/`, source + `pyproject.toml` + `uv.lock` + launch scripts + docs,

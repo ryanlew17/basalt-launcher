@@ -31,8 +31,16 @@ def _repo_root() -> Path:
 
 
 def test_project_versions_match() -> None:
-    data = tomllib.loads((_repo_root() / "pyproject.toml").read_text(encoding="utf-8"))
+    root = _repo_root()
+    data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     assert data["project"]["version"] == __version__
+    lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
+    self_pkgs = [
+        p for p in lock.get("package", [])
+        if p.get("name") == "basalt-launcher" and isinstance(p.get("source"), dict) and p["source"].get("editable")
+    ]
+    assert len(self_pkgs) == 1, "uv.lock must record the editable self package"
+    assert self_pkgs[0]["version"] == __version__, "run `uv lock` after bumping version"
 
 
 def test_package_release_windows_zip_and_linux_tar(tmp_path: Path) -> None:

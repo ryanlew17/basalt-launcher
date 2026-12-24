@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 
 PLATFORMS = ("linux-arm64", "linux-x64", "windows-arm64", "windows-x64")
-FILES = ("pyproject.toml", "uv.lock", "LICENSE", "README.md", "basalt-launcher.bat", "basalt-launcher.sh")
+FILES = ("pyproject.toml", "uv.lock", "LICENSE", "THIRD_PARTY_LICENSES", "README.md", "basalt-launcher.bat", "basalt-launcher.sh")
 TREES = ("src/basalt_launcher", "docs")
 SKIP_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 SKIP_SUFFIXES = (".pyc", ".pyo")

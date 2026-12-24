@@ -14,6 +14,9 @@ Basalt Launcher's release conventions deliberately mirror Basalt's own release c
   - Annotated git tag `vX.Y.Z` on the release commit, pushed to `origin`
   - GitHub Release tag `vX.Y.Z` and release title `Basalt Launcher X.Y.Z` (mirrors Basalt's
     `Basalt X.Y.Z` title style).
+- Platform set also tracks Basalt's supported OS/GPU targets: Windows x64, Windows Arm64,
+  Linux x64, and Linux Arm64 (NVIDIA Blackwell GPUs). macOS is not a target because Basalt
+  itself does not support macOS - never add macOS release assets.
 - Target commit of the tag is normally `main` (a single release commit that bumps the version).
   `tools/package_release.py` refuses to build if `--tag` disagrees with `pyproject.toml` or
   `__init__.py`, and `tests/test_release_tools.py` checks that the two version fields stay equal.
@@ -39,8 +42,8 @@ Like Basalt's archives (`tools/package_release.py`), each archive contains **one
 folder** named after the archive stem (`basalt-launcher-vX.Y.Z-<platform>/`) and packs source
 plus `pyproject.toml` and `uv.lock`, **not** a Python environment:
 
-- Root files: `pyproject.toml`, `uv.lock`, `LICENSE`, `README.md`, `basalt-launcher.bat`,
-  `basalt-launcher.sh` (`.sh` mode `0755` in tarballs and executable in zip external attrs).
+- Root files: `pyproject.toml`, `uv.lock`, `LICENSE`, `THIRD_PARTY_LICENSES`, `README.md`,
+  `basalt-launcher.bat`, `basalt-launcher.sh` (`.sh` mode `0755` in tarballs and executable in zip external attrs).
 - Trees: `src/basalt_launcher/` (all package `.py` and `styles.tcss`) and `docs/`.
 - Excluded: `.venv/`, `data/` (user runtime data/profiles), `.git/`, `tests/`, `AGENTS.md`,
   `__pycache__/`, `.pytest_cache/`, `*.pyc`, build directories.
@@ -125,7 +128,9 @@ The draft-first publish order mirrors Basalt's workflow so nobody sees a release
 ### Step 1: Align version and tests
 
 1. Set `version = "X.Y.Z"` in `pyproject.toml` and `__version__ = "X.Y.Z"` in
-   `src/basalt_launcher/__init__.py`.
+   `src/basalt_launcher/__init__.py`, then refresh the lockfile's self-package entry with
+   `uv lock` (use `uv lock --offline` on an offline machine) and verify `uv lock --check` passes.
+   `tests/test_release_tools.py` checks `pyproject.toml`, `__init__.py`, and `uv.lock` all match.
 2. Run tests (ASCII hygiene and release tool tests included):
    `UV_PYTHON_DOWNLOADS=never uv run --no-sync pytest -o addopts="" -q`
    (Optionally set `BASALT_TEST_ROOT`, `BASALT_TEST_QWEN_MODEL`, `BASALT_TEST_MUSE_MODEL` to run
