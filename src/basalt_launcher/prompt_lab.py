@@ -486,7 +486,7 @@ class PromptLabModal(ModalScreen[None]):
                     efforts.append(s)
         opts: list[tuple[str, str]] = [("Model default", "")]
         for e in efforts:
-            opts.append((f"effort: {e}"[:24], e))
+            opts.append((f"Effort: {e}"[:24], e))
         sel = self.query_one("#pl-effort", Select)
         prev = "" if sel.value is Select.NULL else str(sel.value)
         self._loading = True

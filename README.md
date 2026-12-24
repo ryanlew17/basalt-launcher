@@ -11,7 +11,10 @@ Basalt Launcher runs completely independently of any `basalt-vX.Y.Z-*` release d
 - Layered multi-model configuration: per-model differences go into `models[i]` entries, shared defaults into `engine`, global options into `server`. Launch commands only pass process-level flags (`--config`, `--port`, `--python`), so models from different families never receive each other's tuning flags.
 - Advanced multi-model workflows: named environment profiles, router swap mode (same GPU) vs parallel multi-GPU placement (disjoint GPU validation), RAM-parking checks on Windows, per-entry KV/context/spec/sampling/reasoning settings filtered by model architecture, and `--gpu-plan` dry-run VRAM/RAM fit prechecks.
 - Multi-instance supervision: run several independent Basalt servers on different ports and configs, attach to already-running instances, switch between them in one UI, and stop one without touching the others.
-- Live telemetry and logs: SSE state and log streams with automatic polling fallback, sparklines for decode rate, GPU VRAM/utilization meters, request monitor with Answer Now, and startup log capture on disk when HTTP is not up yet.
+- Live telemetry and logs: SSE state and log streams with automatic polling fallback, sparklines for decode rate, GPU VRAM/utilization meters, request monitor, and startup log capture on disk when HTTP is not up yet.
+- Native-style Logs view: curated console output plus engine warnings and errors, duplicate-tail removal, and a load progress indicator, with a switchable Engine verbose mode.
+- Prompt Lab: built-in streaming chat tester with model-specific reasoning effort tiers and per-request client IDs and session IDs so Answer Now and Stop work reliably.
+- Benchmark modal: runs `bin/basalt-bench` presets with a hard idle-GPU guard (refuses to run while a managed model is loaded), plus an option to run in an external terminal window.
 
 ## Prerequisites: uv
 

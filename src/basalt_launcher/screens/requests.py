@@ -943,24 +943,37 @@ class RequestsView(Widget):
     def _write_log_lines(self, lines: list[Text], plain: str) -> None:
         self.current_detail_text = plain
         self._last_detail_lines = list(lines)
-        log = self.query_one("#request-detail-log", RichLog)
+        self._flush_wrapped_lines(reset_scroll=True)
+
+    def _flush_wrapped_lines(self, reset_scroll: bool = False) -> None:
+        import io as _io
+        from rich.console import Console as _Console
+        try:
+            log = self.query_one("#request-detail-log", RichLog)
+        except Exception:
+            return
+        lines = getattr(self, "_last_detail_lines", None) or []
+        w = int(getattr(log.size, "width", 0) or 0)
+        if w <= 10:
+            parent = self.query_one("#request-detail") if self.query("#request-detail") else None
+            w = int(getattr(parent.size, "width", 0) or 0) if parent is not None else 0
+        w = max(24, (w or 72) - 3)
+        con = _Console(width=w, file=_io.StringIO(), color_system=None, legacy_windows=False)
         log.clear()
         for ln in lines:
-            log.write(ln)
-        log.scroll_home(animate=False)
+            for part in ln.wrap(con, width=w, overflow="fold", no_wrap=False):
+                log.write(part)
+        if reset_scroll:
+            log.scroll_home(animate=False)
 
     def on_resize(self, event: Any) -> None:
-        lines = getattr(self, "_last_detail_lines", None)
-        if not lines:
+        if not getattr(self, "_last_detail_lines", None):
             return
         def _rerender() -> None:
             try:
                 if self._closed or self._unmounted:
                     return
-                lg = self.query_one("#request-detail-log", RichLog)
-                lg.clear()
-                for ln in self._last_detail_lines:
-                    lg.write(ln)
+                self._flush_wrapped_lines(reset_scroll=False)
             except Exception:
                 pass
         self.call_after_refresh(_rerender)
