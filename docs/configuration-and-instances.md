@@ -1,0 +1,67 @@
+# Configuration Layers, Multi-Model Placement, and Multi-Instance Design
+
+## 1. Three config layers and why they exist
+
+Basalt's v2 config format has three blocks:
+
+| Layer | Allowed keys | What happens at start |
+| --- | --- | --- |
+| `server` | Pure server options (`host`, `port`, `web-port`, `max-loaded-models`, `max-queue`, `queue-timeout`, `lazy`, `mock-engine`, `model-cache-mib`, etc.) | Shared by the whole server process. |
+| `engine` | `MODEL_OPTIONS` (30 `scope="entry"` flags such as `max-running`, `kv-pool`, `gpu`, `gpu-mode`, `vision`, sampling defaults, `reasoning-effort`) plus engine flags (`kv`, `max-context`, `spec`, `vram-reserve-mib`, `expert-profile`, `kv-resident`, etc.) | Inherited by every model entry unless the entry overrides the key. Engine flags a specific model family does not implement are automatically skipped for that model with a start log line. |
+| `models[i]` | `model`, `alias`, plus flat `MODEL_OPTIONS` and engine flags | Entry overrides win over `engine`. If an entry contains an engine flag its model family does not support, that model fails its startup check. |
+
+Command-line flags win over all three layers and apply to every model. Basalt Launcher therefore keeps the command line minimal (`--config`, `--port`, optional `--python` and `--api-key`, plus user-specified `extra_cli` with an explicit warning). Per-model parameters always live in `models[i]`.
+
+Special rules enforced by the launcher:
+
+- `api-key` is refused in config files by Basalt. Pass API keys via CLI `--api-key` or HTTP `Authorization: Bearer` only.
+- `lazy` and `mock-engine` are `store_true` switches (`action="switch"` -> `argparse.store_true`, not `BooleanOptionalAction`), so Basalt does not accept `--no-lazy`. Launcher writes `lazy` and `mock-engine` into the `server` config block.
+- `engine-bin` is set internally by `basalt serve` and is never passed by the launcher.
+
+## 2. Architecture-aware parameter filtering
+
+- `ModelFamilyCatalog` loads `docs/models/models.json` (official model ids, `moe`/`dense` category, max context, modalities, max GPUs, pack filenames, `recommend.kv` and `recommend.context`, guide filename) and maps architecture ids from `docs/models/index.md`.
+- `read_model_meta` reads `.basalt` binary headers (`BASALTMF` magic, section table) and seeks directly to the `meta` JSON section. From `meta.gguf_kv` it reads `general.architecture` (`arch`), `{arch}.block_count` (layers), `{arch}.expert_count` (experts), and `{arch}.context_length`.
+- Layers and experts disambiguate families sharing an architecture (for example `qwen4exp` with 40x256 is Qwen4-35B-A3B, while 48x512 is Qwen3.8-Flash-Next) and match `data/profiles/<arch>-<layers>x<experts>.prof` expert profiles.
+- `FlagCatalog` parses `data/flags.toml` with `tomllib` and checks each flag's `models` allowlist and `except` blocklist against the entry's `arch` (`supports_arch`), as well as its `scope` placement (`model-entry`, `entry`, default, `command-line`).
+- Result: the model-entry editor for a Muse-Glimmer model (`museglimmer`) never offers `kv-disk` (a Qwen4-only flag), and the Add Model wizard pre-fills `kv` and `max-context` from that family's official `recommend` values. Sampling and reasoning effort default to unset so the model pack's own defaults apply unless you choose to override them.
+
+## 3. Single-server multi-model modes
+
+`max-loaded-models` in `server` (default `1`) controls residency:
+
+- Swap mode (`max-loaded-models = 1`): one model is loaded at a time (unless a router swap queues another). Any number of models can share GPU 0 because inactive models are unloaded or slept when the next model loads. Requests wait for the swap; clients do not get a 503 for a normal swap. This is the right default for a single-GPU machine.
+- Parallel residency (`max-loaded-models > 1`): two loaded models can never share a card (an engine does not cap its VRAM for neighbors), including numbered `vision` cards. The launcher checks that at least `max-loaded-models` recipes have pairwise disjoint GPU sets before starting and otherwise shows an overlap error suggesting swap mode or separate cards.
+
+Windows platform constraints surfaced in validation and the UI:
+
+- RAM model parking (`model-cache-mib`) is refused by Basalt at startup on Windows because process suspension is unsupported, and needs at least 2 configured models. The validator blocks it on `win32`.
+- `/sleep` can return `501 unsupported` on Windows; the UI reports the server's reason verbatim and suggests `idle-unload` or `POST /v1/unload` to free VRAM instead.
+- Multi-GPU placement (`gpu` naming 2+ cards) requires an explicit `gpu-mode` (`peer`, `split`, `pool`, or `tensor` depending on the model family); `gpu: auto` is rejected by Basalt and by the validator.
+
+## 4. Dry-run VRAM/RAM fit (`--gpu-plan`)
+
+Models view and the `models plan` CLI subcommand wrap `basalt --model <pack> --serve --gpu <g> ... --gpu-plan`. This dry run opens a CUDA context to read free VRAM and reads only the pack header and small index sections (no weights loaded) and returns JSON with:
+
+- `memory.verdict`: `fits` (all routed experts stay in VRAM for the full context), `ram` (experts spill to host RAM), or `no` (start refused, with `why` reason).
+- Per-card byte breakdown (`weights`, `kv`, `workspace`, `runtime`, `vision`, `experts`, `reserve`) and `host` RAM figures (`expert_bytes`, `pinned`, `total`).
+- `largest_context`: for each supported KV format, `starts` (largest context that starts) and `fits` (largest context with all experts in VRAM).
+
+Note: `--gpu-plan` briefly opens a CUDA context for a few seconds, so run it in a background worker (the UI already does) and be aware that running large engines may reduce free VRAM during measurement.
+
+## 5. Environment Profiles vs raw basalt_config.json
+
+An `EnvironmentProfile` is stored in `data/profiles/<id>.json` and owns its own parameters, port, model recipes, and process options. Two ways to use it:
+
+1. Profile / instance-owned config (default): generated into `data/environments/` or `data/instances/<id>/basalt_config.json` with absolute model paths and matching `server.port`. Launching it never modifies `<basalt_root>/basalt_config.json` and keeps totals/logs/backups inside launcher data.
+2. Apply to config file (explicit action): writes `<basalt_root>/basalt_config.json` (or a chosen target path) after confirmation with `save_json_with_backup`, creating `basalt_config.prev.json` beside it. A running Basalt reads config changes on its next restart.
+
+## 6. Multi-instance supervision
+
+`InstanceSupervisor` keeps a registry in `data/instances/registry.json` plus per-instance `runtime.json` and log files:
+
+- Instances are identified by `instance_id` and have their own port, config file, and Basalt root.
+- Separate CLI invocations and the TUI reconcile with disk state (`registry.json` and `runtime.json`) and verify processes with `psutil` `create_time` to guard against PID reuse. An instance started by one CLI invocation can be stopped by a later invocation safely.
+- Process isolation: stop operations only signal the verified process tree of that instance and never signal the controller's own PID or its ancestors. Before stopping, the launcher verifies Basalt ownership (`basalt.exe` or `serve/server.py` command line plus `/health` returning `service == "basalt"`). After stopping it confirms `/health` no longer responds.
+- Hidden console launch: child processes use `CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP` with `STARTUPINFO` `SW_HIDE`. They get no visible desktop window, `CTRL_BREAK_EVENT` graceful stop still works, and stdout/stderr are written to `data/instances/<id>/logs/server-*.log` so early startup errors survive even if the HTTP server never starts.
+- Leaving the launcher (`q` -> Leave running) keeps servers running. Reopening the launcher rediscovers and attaches to them.
