@@ -189,7 +189,7 @@ class LaunchView(Widget):
         padding: 0 1;
     }
     #profiles-pane {
-        width: 30;
+        width: 28;
         min-width: 28;
         height: 1fr;
         border: round $primary 45%;

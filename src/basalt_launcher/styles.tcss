@@ -279,7 +279,7 @@ Toast {
 #model-actions Button { height: 3; border: tall $boost; min-width: 8; margin: 0 1 0 0; }
 
 #profile-actions { grid-size: 2 3; grid-rows: 3; grid-gutter: 0 1; height: 9; }
-#profile-actions Button { height: 3; border: tall $boost; margin: 0; min-width: 1; width: 100%; }
+#profile-actions Button { height: 3; border: tall $boost; margin: 0; padding: 0; min-width: 1; width: 100%; }
 
 #compact-bar { align-vertical: middle; }
 #compact-bar Button { height: 3; border: tall $boost; }
