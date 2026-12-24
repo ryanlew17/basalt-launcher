@@ -1,29 +1,27 @@
 # Basalt Launcher
 
-A standalone, full-screen terminal manager for Basalt (`basalt serve`), inspired by k9s, lazygit, btop, and gh.
+A standalone, full-screen terminal control center for Basalt (`basalt serve`), inspired by k9s, lazygit, btop, and gh.
 
-Basalt Launcher runs completely independently of any `basalt-vX.Y.Z-*` release directory. It talks to Basalt through its HTTP/SSE APIs, its native CLI checks (`doctor`, `config check`, `--gpu-plan`), and v2 config files. It never imports Basalt's internal Python packages.
+Basalt Launcher lives in its own folder, completely separate from any Basalt release directory. It talks to Basalt over HTTP/SSE, Basalt's own CLI checks (`doctor`, `config check`, `--gpu-plan`), and Basalt's v2 config format. It never imports Basalt's internal Python code, and it never changes `<basalt_root>/basalt_config.json` unless you explicitly apply a profile to it.
 
-## Highlights
+## What you get
 
-- Model-family driven: reads Basalt's official model catalog (`docs/models/models.json`) and `data/flags.toml` directly, so it works for Qwen4, Muse-Glimmer, DeepSeek, Gemma, Mistral, ERNIE, and any future model family shipped in the selected Basalt version.
-- Exact `.basalt` architecture detection: reads the file header and `meta` section (`general.architecture`, block and expert counts) without loading weights. Custom variants such as abliterated packs are recognized even when their filenames are not in the official pack list.
-- Layered multi-model configuration: per-model differences go into `models[i]` entries, shared defaults into `engine`, global options into `server`. Launch commands only pass process-level flags (`--config`, `--port`, `--python`), so models from different families never receive each other's tuning flags.
-- Advanced multi-model workflows: named environment profiles, router swap mode (same GPU) vs parallel multi-GPU placement (disjoint GPU validation), RAM-parking checks on Windows, per-entry KV/context/spec/sampling/reasoning settings filtered by model architecture, and `--gpu-plan` dry-run VRAM/RAM fit prechecks.
-- Multi-instance supervision: run several independent Basalt servers on different ports and configs, attach to already-running instances, switch between them in one UI, and stop one without touching the others.
-- Live telemetry and logs: SSE state and log streams with automatic polling fallback, sparklines for decode rate, GPU VRAM/utilization meters, request monitor, and startup log capture on disk when HTTP is not up yet.
-- Native-style Logs view: curated console output plus engine warnings and errors, duplicate-tail removal, and a load progress indicator, with a switchable Engine verbose mode.
-- Modern terminal UI: uniform square `solid` borders (no mixed rounded/square boxes), elevated slate surfaces with dark inset input wells, clearly bordered 3-row buttons and dropdowns with accent focus outlines, tonal warning/danger buttons and unmistakable disabled states, thin 1-cell scrollbars, and a bottom key-badge hint bar (view keys on the left, global keys right-aligned on a distinct dark strip).
-- Prompt Lab: built-in streaming chat tester with model-specific reasoning effort tiers and per-request client IDs and session IDs so Answer Now and Stop work reliably. Assistant answers render Markdown with syntax markers kept visible (like modern coding-agent CLIs: `**` stays visible in muted tone while `bold` is genuinely bold; headings, lists, quotes, inline code, code blocks, links, and strikethrough are styled without dropping characters).
-- Benchmark modal: runs `bin/basalt-bench` presets with a hard idle-GPU guard (refuses to run while a managed model is loaded), plus an option to run in an external terminal window.
+- **Live Overview dashboard**: decode speed and sparkline, KV cache and slots, GPU VRAM/utilization meters, live model states, endpoint URLs with one-key copy/open, pause/resume, cache clear, VRAM reserve control, and an All instances summary mode.
+- **Model catalog and family guides**: groups models by official model family (`MoE`/`Dense`), GPU, or state. Reads `.basalt` file headers directly (no weights loaded), so custom packs like abliterated variants are still recognized. Includes official family guides and per-entry override editing.
+- **Environment Profiles with safe layering**: save reusable setups (KV cache type, context length, GPU placement, sampling, reasoning effort, server options) and validate conflicts before starting. Per-model settings stay in `models[i]`, shared settings in `engine`, and server settings in `server`, so models from different families never receive flags they do not understand.
+- **Prompt Lab (built-in chat tester)**: streaming chat against the selected server with model-specific reasoning effort tiers, max token limit, `Answer now` (stop thinking early and answer immediately), `Stop`, and session reset. Answers render Markdown like modern coding-agent CLIs: `**` stays visible in a muted color while `bold` is genuinely bold, along with styled headings, lists, inline code, code blocks, quotes, links, and strikethrough.
+- **Benchmark runner**: runs `bin/basalt-bench` presets (Quick, Standard, Community, or Custom fixtures) with a hard idle-GPU guard so a benchmark never competes with a loaded model.
+- **Request monitor and logs**: live request table with filtering, detail view (answer, thinking, tool calls, timings, raw JSON), curated native-style logs or full engine verbose logs, regex filter, follow/pause, and export.
+- **Multi-instance support**: run or attach to several Basalt servers on different ports, switch between them in the top-right dropdown, and stop one without touching the others.
+- **Thoughtful terminal UX**: crisp square borders, clearly separated buttons and dropdowns, a command palette (`Ctrl+K`), a key-badge hint bar at the bottom, non-overlapping animated notification toasts in the top-right corner, and safe quit choices (closing the launcher never kills your running models unless you ask it to).
 
 ## Prerequisites: uv
 
-The only external tool you need is [uv](https://docs.astral.sh/uv/). uv manages the Python interpreter (3.12 or 3.13), creates `.venv`, and installs all locked dependencies. You do not need to install Python yourself.
+The only external tool you need besides Basalt itself is [uv](https://docs.astral.sh/uv/). uv uses Python 3.12 or 3.13, creates the project's `.venv`, and installs the locked dependencies for you.
 
-Install `uv` for your operating system:
+Install uv for your operating system:
 
-- Windows (PowerShell):
+- **Windows (PowerShell)**:
   ```powershell
   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
   ```
@@ -31,110 +29,167 @@ Install `uv` for your operating system:
   ```powershell
   winget install --id=astral-sh.uv -e
   ```
-- macOS / Linux (shell):
+- **macOS / Linux (shell)**:
   ```sh
   curl -LsSf https://astral.sh/uv/install.sh | sh
   ```
-- macOS (Homebrew):
+- **macOS (Homebrew)**:
   ```sh
   brew install uv
   ```
-- Any platform with Python or pipx already installed (alternative):
+- **Alternative (pipx or pip already installed)**:
   ```sh
   pipx install uv   # or: pip install uv
   ```
 
-Open a new terminal and run `uv --version` to verify. If managed Python downloads from GitHub are slow on your network, `uv` also works with a compatible local Python 3.12/3.13 (`python-preference = "system"` is already configured in `pyproject.toml`) or you can set `UV_PYTHON_INSTALL_MIRROR` to a mirror hosting `python-build-standalone` releases.
+Open a new terminal afterwards and run `uv --version` to confirm it is on `PATH`.
 
-You also need a Basalt release directory containing its engine binary (`bin/basalt.exe` on Windows), its server Python environment (`.venv` inside Basalt), and a v2 `basalt_config.json`.
+Notes:
 
-## Quick Start
+- `pyproject.toml` already sets `python-preference = "system"`, so uv prefers a compatible Python 3.12/3.13 already on your machine instead of downloading one. If you want uv to download Python on a slow network, you can also set `UV_PYTHON_INSTALL_MIRROR` to a mirror.
+- You also need a **Basalt release directory** containing `bin/basalt.exe` (Windows) or `bin/basalt` (other platforms), its `.venv` server environment, and a v2 `basalt_config.json`.
+- For best appearance, use **Windows Terminal**, **WezTerm**, **Alacritty**, or another modern terminal with truecolor support.
 
-1. Clone or copy this folder anywhere on your machine (for example next to your Basalt release folder).
-2. Double-click `basalt-launcher.bat` on Windows, or run from a terminal:
+## Quick start
+
+1. Clone or copy this repository to its own folder (placing it next to your Basalt folder is convenient, but not required):
    ```sh
-   uv run basalt-launcher --root "E:/path/to/basalt-v0.11.0-windows-x64"
+   git clone <your-repository-url> basalt-launcher
+   cd basalt-launcher
    ```
-   On first run `uv run` creates `.venv` and installs dependencies automatically.
+2. Start the launcher:
+   - **Windows**: double-click `basalt-launcher.bat`, or run in a terminal:
+     ```sh
+     uv run basalt-launcher --root "E:/path/to/basalt-v0.11.0-windows-x64"
+     ```
+   - **macOS / Linux**:
+     ```sh
+     uv run basalt-launcher --root "/path/to/basalt"
+     ```
+   On the first run, `uv run` automatically creates `.venv` and installs the locked dependencies.
 
-Basalt root lookup order:
-1. `--root PATH` CLI option (or `--config` parent directory containing `bin/`)
-2. `BASALT_ROOT` environment variable
-3. Saved launcher setting (persisted automatically when you change root in the UI)
-4. Sibling `basalt*` release folders next to this project (newest version first)
+You can omit `--root` if Basalt can be found automatically. Lookup order is:
 
-For best rendering, use Windows Terminal, WezTerm, Alacritty, or a modern Linux/macOS terminal with truecolor support. All UI labels and source text are plain ASCII; model responses render full UTF-8 text.
+1. `--root PATH` on the command line (or the folder of `--config` if it has `bin/`).
+2. The `BASALT_ROOT` environment variable.
+3. The root saved in launcher settings (updated when you change root in **System -> Instances & root**).
+4. Sibling folders named `basalt*` next to this project (newest version number first).
 
-## The Six Views
+## A tour of the six views
 
-| Key | View | What it does |
+Press `1`-`6` (or click a tab) to switch views. On the top right, the dropdown switches which server instance you are looking at, and the colored badge shows its state.
+
+| Key | View | What you can do there |
 | --- | --- | --- |
-| `1` | Overview | Status badge, decode tok/s with sparkline, KV cache and slots, GPU VRAM/utilization cards, live model table with per-model Load/Unload/Sleep/Wake, endpoint URLs with one-key copy/open, Pause/Resume, Clear cache, live VRAM reserve change, and an All instances summary mode. |
-| `2` | Models | Group by official model family (`MoE`/`Dense` -> family), GPU, or state; filter with `/`; scan local `.basalt` files; inspect Overview, official Family Guide (rendered Markdown), and Entry Overrides; Add model wizard; `--gpu-plan` fit precheck with one-click adoption of suggested KV/context; per-entry override editor filtered to the model's architecture. |
-| `3` | Launch & Profiles | Create, duplicate, rename, import, and export named Environment Profiles; edit four clearly separated layers (`Server`, `Engine shared`, per-model `Model entries` filtered by arch, `Process / CLI`); live conflict validation and command/config preview; `config check` and one-click Start or Apply to `basalt_config.json`. |
-| `4` | Requests | Live monitor filtered by status (All/Active/Errors), model, and `/` text; side detail preview with Read, Thinking, Tools, Timings, and Raw JSON views; Enter for full-screen reader; Answer Now (`a`) and Clear finished (`C`). |
-| `5` | Logs | Combined launcher startup log file (before HTTP is up) and SSE `/api/logs/stream` with restart/overflow banners; level (`All`/`Warn+`/`Errors`) and source (`srv`/`eng`) filters, regex filter, Follow (`f`), Pause buffer (`p`), and Export (`E`). |
-| `6` | System | `basalt doctor` hardware cards and check table, `basalt config check` errors, raw JSONC config viewer and validated editor (with `revision` optimistic locking and `.prev.json` restore), multi-instance creation/start/stop/switch, and Basalt root switching. |
+| `1` | **Overview** | See server status, decode tok/s, KV cache and slots, GPU VRAM/temperature/power, loaded and unloaded models, recent activity, and endpoint URLs. Start (normal or lazy), stop, restart, pause/resume, load/unload models, copy the API URL, open the web UI, open **Prompt Lab** or **Benchmark**, or switch to the All instances table. |
+| `2` | **Models** | Browse models grouped by family, GPU, or state; filter with `/`; scan folders for `.basalt` files; read Overview, Family Guide, and Overrides tabs; add a model with a guided wizard; run `--gpu-plan` fit prechecks; edit per-entry KV/context/spec/sampling/reasoning settings filtered to that model's architecture. |
+| `3` | **Launch & Profiles** | Create, clone, import, export, and delete named Environment Profiles. Edit four clearly separated layers (`Server`, `Engine`, `Models` entries, `CLI`), check rules and `basalt config check` live, preview the generated config or exact command line, then `Start` or `Apply` to a config file. |
+| `4` | **Requests** | Watch requests live with status/model/text filters. Inspect the selected request's conversation, thinking, tool calls, timings, or raw JSON; press `Enter` for a full-screen reader; use `Answer now` for requests with a session ID or `Clear finished` to tidy the list. |
+| `5` | **Logs** | View combined startup and live server logs. Default **Console (native)** mode shows clean server lines plus engine warnings/errors without noisy progress spam; switch to **Engine verbose (all)** when debugging. Filter by level, source (`srv`/`eng`), or regex; toggle Follow, Pause, Wrap; export visible lines to a file. |
+| `6` | **System** | Run `basalt doctor` to check GPU/CUDA/driver/RAM/disk, view hardware info and config check problems, view or edit raw JSONC config safely (revision conflict protection and `.prev.json` backups), manage multi-instance entries, and change the Basalt root directory. |
 
-### Global Shortcuts
+## Everyday tips and workflows
 
-- `1`-`6`: switch views; `Tab` / `Shift+Tab`: move focus between panels.
-- `Ctrl+K` or `Ctrl+P`: fuzzy command palette (switch views, switch instances, run doctor, switch themes, open web console, copy API URL).
-- `F1` or `?`: keyboard help overlay.
-- `r` or `Ctrl+R`: refresh; `t`: cycle color theme; `o` (or `b` on Overview): open web console in browser.
-- `q`: quit. If Basalt is running you get three explicit choices: leave servers running, stop current instance and quit, or cancel. Leaving the launcher never kills your models.
+### Chat with a model and control thinking
 
-## Why Parameter Layering Matters
+Open **Prompt Lab** from the Overview bottom bar (or `Ctrl+K` -> `Open Prompt Lab`).
 
-Basalt applies command-line flags to every model and gives them priority over the config file. Passing global `--kv` or `--temperature` on the command line breaks heterogeneous mixes (for example Qwen4 + Muse-Glimmer + DeepSeek). Also, placing an unsupported flag directly in a `models[i]` entry stops that model's start, whereas an unknown engine flag in the top-level `engine` block is skipped for that model with a log note.
+- Choose a loaded **Model** from the dropdown, pick an **Effort** tier (`low`, `medium`, `high`, etc. depending on the model, or `Model default`), and set **Max tokens**.
+- Type in the box and press `Ctrl+Enter` (or click **Send**) to stream a reply. `Enter` inserts a newline.
+- While the model is thinking, click **Answer now** to tell Basalt to close thinking for this session and produce the final answer right away. Click **Stop** to cancel the stream.
+- Prompt Lab always attaches a request ID and session ID, so both **Answer now** and **Stop** reliably target your chat. (On the **Requests** tab, `Answer now` only works for requests that carry a `session_id` because Basalt's API does not accept short monitor IDs.)
+- **New chat** clears the screen and starts a fresh session ID without loading the model again. Press `Esc` to close Prompt Lab.
 
-Basalt Launcher therefore writes:
+### Benchmark without skewing numbers
 
-- `server`: only global server options (`host`, `port`, `max-loaded-models`, `max-queue`, `lazy`, `mock-engine`, etc.).
-- `engine`: shared defaults (`MODEL_OPTIONS` and cross-model engine flags). Entries inherit them unless overridden.
-- `models[i]`: each model's own `model`, `alias`, and only its own explicit overrides, filtered by that model's `arch` applicability (`models`/`except` in `data/flags.toml`).
-- Command line: `serve --config <abs> --port <port> --python <basalt venv python>` plus optional `--api-key`. API keys are never written into config files because Basalt refuses them there. `lazy` is also written into `server.lazy` because Basalt's switch flags do not have a `--no-lazy` form.
+Open **Benchmark** from Overview. Pick a preset (`Quick`, `Standard`, `Community`, or `Custom fixtures`), repeats, fixtures, and prefill size, then click **Run**.
 
-See [docs/configuration-and-instances.md](docs/configuration-and-instances.md) for multi-GPU rules, Windows limitations, and multi-instance details.
+The runner checks all known Basalt instances first and **refuses to run while a model is loaded or loading** - unload models first for clean GPU measurements. **Stop** terminates the benchmark process tree cleanly; **Ext. terminal** runs the command in a separate visible console window if you prefer.
 
-## Non-Interactive CLI Reference
+### Run multiple models safely
 
-All commands accept `--root`, `--instance`, `--port`, `--api-key`, and `--json` either before or after the subcommand. Exit codes: `0` success, `1` check or action failed, `2` usage or environment error.
+Basalt applies command-line flags to every model. Passing something like `--kv` or `--temperature` on the command line breaks heterogeneous mixes (for example Qwen4 plus Muse-Glimmer). Basalt Launcher avoids this by putting per-model parameters into `models[i]` (filtered by each model's architecture), shared defaults into `engine`, and server options into `server`, while keeping the launch command minimal.
+
+For single-server multi-model setups:
+
+- **Swap mode (`max-loaded-models = 1`)**: several models can share one GPU because only one is active at a time; loading another swaps or sleeps the previous one. Best default for a single GPU.
+- **Parallel mode (`max-loaded-models > 1`)**: the launcher checks that model GPU sets do not overlap, because loaded models on the same card cannot share VRAM budgets safely.
+- **VRAM fit precheck (`--gpu-plan`)**: dry-run check from Models or `models plan` CLI. It opens a CUDA context for a few seconds to read free VRAM and returns `fits` (all experts in VRAM), `ram` (experts spill to host RAM), or `no` (won't start), plus per-KV largest context figures. It never loads model weights.
+
+Windows limitations to know: Basalt's RAM model parking (`model-cache-mib`) is unsupported on Windows and blocked by validation, and `/sleep` can return `501 unsupported` (use **Unload** or `idle-unload` instead to free VRAM). For full placement and multi-GPU rules, see [docs/configuration-and-instances.md](docs/configuration-and-instances.md).
+
+### Run several Basalt servers at once
+
+Use **System -> Instances & root** (or the `instance` CLI subcommands) to create instances on separate ports (for example `8080` and `18081`). Each instance has its own generated config, process state, and startup log files. Switch between them with the top-right dropdown; choose **All instances** in that dropdown to see them all together on Overview.
+
+When you press `q` while a Basalt server is running, you get three explicit choices:
+
+1. **Leave Basalt server(s) running and quit launcher** (default safe choice - your models keep serving clients).
+2. **Stop current Basalt instance and quit**.
+3. **Cancel** and stay in the launcher.
+
+## Keyboard and mouse
+
+Everything works with the mouse (click buttons, tabs, dropdowns, list rows; use the mouse wheel to scroll) and with the keyboard:
+
+| Key | Action |
+| --- | --- |
+| `1` - `6` | Switch to Overview, Models, Launch & Profiles, Requests, Logs, System |
+| `Tab` / `Shift+Tab` | Move focus forward / backward between controls |
+| `Up` / `Down` / `Left` / `Right`, `Enter` | Navigate lists/tables/dropdowns and activate |
+| `Ctrl+K` or `Ctrl+P` | Open the fuzzy command palette (views, instances, doctor, Prompt Lab, Benchmark, themes, URLs, root tasks) |
+| `F1` or `?` | Show the keyboard help overlay |
+| `r` or `Ctrl+R` | Refresh the current view (`r` works when not typing in an input) |
+| `t` | Cycle color themes |
+| `o` (or `b` on Overview) | Open the Basalt web console in your browser |
+| `/` | Focus the filter input on views with a text filter |
+| `Esc` | Close the current modal or cancel a dialog |
+| `q` | Quit (asks what to do with running servers) |
+
+The bottom of the screen is split into two clearly separated bars: **action buttons** on top, and a **key-badge hint bar** below the divider line. View-specific keys appear as badges on the left (they update with the current state, such as Start vs Stop), and global keys (`1-6`, `Ctrl+K`, `?`, `q`) are right-aligned.
+
+Notifications (copied URL, action results, errors) appear briefly in the **top-right corner below the tabs**, fade in and out smoothly, and never cover bottom buttons or shift the page layout. Click a toast to dismiss it immediately.
+
+## Non-interactive CLI
+
+Every management screen action also has a script-friendly CLI subcommand. Common options (`--root`, `--instance`, `--port`, `--api-key`, `--json`) work either before or after the subcommand. Exit codes are `0` for success, `1` for a failed check/action, and `2` for usage or environment errors.
 
 ```sh
-# Interactive TUI (default when no subcommand given)
+# Open the interactive UI (default when no subcommand is given)
 uv run basalt-launcher tui --root "E:/path/to/basalt"
+uv run basalt-launcher --root "E:/path/to/basalt"
 
-# Status, doctor, config check, logs
+# Status, doctor, config validation, logs
 uv run basalt-launcher status --json
 uv run basalt-launcher status --all-instances --json
 uv run basalt-launcher doctor --json
 uv run basalt-launcher config check --json
-uv run basalt-launcher config check path/to/other.json
+uv run basalt-launcher config check path/to/basalt_config.json --json
 uv run basalt-launcher logs --lines 200
 uv run basalt-launcher logs -f --level warn --src eng
 
-# Start, stop, restart (default start waits until /health reports Basalt is ready or loading)
+# Start, stop, restart (start waits for Basalt health unless --detach is passed)
 uv run basalt-launcher start --port 18080 --mock-engine
 uv run basalt-launcher start --profile stable-256k
 uv run basalt-launcher stop --instance default
 uv run basalt-launcher stop --all
 uv run basalt-launcher restart --profile speed-256k
 
-# Environment profiles and instances
+# Environment profiles
 uv run basalt-launcher profile list --json
 uv run basalt-launcher profile show stable-256k
 uv run basalt-launcher profile create "My setup" --from-config "E:/path/to/basalt_config.json"
 uv run basalt-launcher profile validate "My setup"
 uv run basalt-launcher profile apply "My setup" --config "E:/path/to/basalt_config.json"
 
+# Instances
 uv run basalt-launcher instance list --json
-uv run basalt-launcher instance create "Muse alt" --port 18081
+uv run basalt-launcher instance create "Second server" --port 18081
 uv run basalt-launcher instance start "My setup" --port 18081 --name "Alt server"
 uv run basalt-launcher instance stop alt-server
-uv run basalt-launcher instance remove alt-server
+uv run basalt-launcher instance remove alt-server   # stop it first
 
-# Per-model lifecycle and VRAM fit precheck
+# Per-model control and GPU fit precheck
 uv run basalt-launcher models ls --json
 uv run basalt-launcher models load <alias>
 uv run basalt-launcher models unload <alias>
@@ -143,18 +198,45 @@ uv run basalt-launcher models wake <alias>
 uv run basalt-launcher models plan "E:/models/pack.basalt" --gpu 0 --kv int8 --context 262144 --json
 ```
 
-## Data Directory
+Run `uv run basalt-launcher <subcommand> --help` for every available flag.
 
-Runtime state (settings, custom profiles, generated environment/instance configs, instance metadata, startup logs, model metadata cache, log exports) lives in `data/` next to this project so the folder stays portable and never touches the Basalt installation directory. Set `BASALT_LAUNCHER_DATA_DIR` to override it.
+## Where files are stored
 
-## Running Tests
+- For a source checkout, runtime data is stored in **`data/` inside this project folder** (it is excluded from Git):
+  - `data/profiles/` - your saved custom Environment Profiles
+  - `data/environments/` and `data/instances/<id>/` - generated configs, instance registry/runtime state, and server startup logs (`logs/server-*.log`)
+  - `data/settings.json` - saved launcher preferences (such as root and scan folders)
+  - `data/model_meta_cache.json` - `.basalt` header metadata cache
+- Set the environment variable `BASALT_LAUNCHER_DATA_DIR` to any folder path to override the `data/` location. This is recommended if you install the package with `uv tool install .` (otherwise `data/` is placed relative to the installed package inside the tool environment).
+- Profile and instance launches **never touch** `<basalt_root>/basalt_config.json`. Only an explicit **Apply** (in Launch & Profiles) or `profile apply` writes to a config file, and it first saves a `basalt_config.prev.json` backup next to it.
+- API keys are never written into config files. Pass them with `--api-key` or the `BASALT_API_KEY` environment variable.
+
+## Troubleshooting
+
+- **`uv` is not recognized / `.bat` says uv is required**: install uv from the instructions above and open a **new** terminal so `PATH` updates, then run `uv --version`.
+- **Launcher opened the wrong Basalt folder or cannot find `bin/basalt.exe`**: pass `--root "<path>"` explicitly once, or change root in **System -> Instances & root**. The chosen root is saved in `data/settings.json`.
+- **A server fails to start or refuses a config**: open **System** and click **Run doctor** and **Config check**, open **Launch & Profiles** to inspect validation messages, or check **Logs** and `data/instances/<id>/logs/server-*.log` for early startup errors before HTTP comes up. Also check that the port is not already taken by another program.
+- **Port already in use**: another Basalt or app is listening there. Pick a different port (`--port`, or per-instance port in System) or attach to the already-running Basalt instance via **Discover** on Overview.
+- **Buttons like `Clear cache` or `VRAM` are greyed out**: those actions only work while the server process is running. Start the server first.
+- **`Answer now` does nothing or reports "Not in thinking phase"**: `Answer now` only affects a generation that is currently in its thinking phase. Use it in **Prompt Lab** while thinking is streaming.
+- **`models plan` takes a few seconds**: `--gpu-plan` briefly initializes CUDA to measure free VRAM. Close large GPU workloads if you want the cleanest measurement.
+- **Borders look wrong or colors are missing**: use Windows Terminal, WezTerm, or another modern truecolor terminal (some bare `cmd.exe` configurations with legacy rendering or `NO_COLOR` set can strip colors).
+
+## Documentation and contributing
+
+- User/developer design details:
+  - [docs/configuration-and-instances.md](docs/configuration-and-instances.md) - parameter layering, multi-GPU placement, Windows limits, profiles vs raw config, supervision safety.
+  - [docs/contracts.md](docs/contracts.md) - verified Basalt HTTP/SSE/control endpoints and backend contracts.
+  - [docs/ui-contracts.md](docs/ui-contracts.md) - Textual view contracts, design system rules, and real Basalt data shapes.
+- Developer and coding-agent guide (architecture, coding rules, tests): [AGENTS.md](AGENTS.md).
+
+To run the test suite on a development machine:
 
 ```sh
-uv sync
 uv run pytest
 ```
 
-Tests cover unit logic (JSONC parsing, model metadata binary headers, flag scoping and arch filtering, layered profile validation, HTTP/SSE with mocked transport, process supervision safety), headless Textual Pilot tests for all six views and modals, full app integration tests, and repository ASCII hygiene.
+Tests that require real `.basalt` model packs skip automatically when those files are not present, so a fresh clone runs cleanly without downloading models.
 
 ## License
 

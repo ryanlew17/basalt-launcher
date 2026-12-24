@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
+
+from basalt_launcher import paths
 
 
 @pytest.fixture(autouse=True)
@@ -19,15 +22,28 @@ def repo_root() -> Path:
 
 
 @pytest.fixture(scope="session")
-def basalt_root() -> Path:
-    return Path("E:/Text_Generation/basalt-v0.11.0-windows-x64")
+def basalt_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Optional real Basalt install for integration checks; tests skip if absent."""
+    override = os.environ.get("BASALT_TEST_ROOT", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    found = paths.resolve_basalt_root(use_saved=False)
+    if found is not None:
+        return found
+    return tmp_path_factory.mktemp("optional-basalt") / "not-installed"
 
 
 @pytest.fixture(scope="session")
-def qwen_model_file() -> Path:
-    return Path("E:/LLM_Models/basalt/Qwen4-35B-A3B/Qwen4-35B-A3B-abliterated-NVFP4.basalt")
+def qwen_model_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    override = os.environ.get("BASALT_TEST_QWEN_MODEL", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    return tmp_path_factory.mktemp("optional-models") / "qwen4-not-present.basalt"
 
 
 @pytest.fixture(scope="session")
-def muse_model_file() -> Path:
-    return Path("E:/LLM_Models/basalt/Muse-Glimmer-1.5-Basalt/Muse-Glimmer-1.5-30B-NVFP4.basalt")
+def muse_model_file(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    override = os.environ.get("BASALT_TEST_MUSE_MODEL", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    return tmp_path_factory.mktemp("optional-models") / "muse-not-present.basalt"

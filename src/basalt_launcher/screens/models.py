@@ -472,7 +472,7 @@ class AddModelModal(ModalScreen[dict[str, Any] | None]):
             self._open_scan_prompt()
 
     def _open_scan_prompt(self) -> None:
-        initial = self._default_scan_dir or "E:/LLM_Models/basalt"
+        initial = self._default_scan_dir or str(Path.home())
 
         def _on_dir(value: str | None) -> None:
             if value is None or not value.strip():
@@ -2853,7 +2853,8 @@ class ModelsView(Widget):
                 return str(roots[0])
         except Exception:
             pass
-        return "E:/LLM_Models/basalt"
+        app_root = getattr(self.app, "root", None)
+        return str(app_root) if app_root else str(Path.home())
 
     def _persist_scan_roots(self, directories: list[str]) -> None:
         try:

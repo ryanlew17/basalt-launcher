@@ -19,8 +19,19 @@ from basalt_launcher.testing import FakeAppContext, HostApp
 from basalt_launcher.types import ApiError, FamilyInfo, GpuPlanResult, ModelMeta
 from basalt_launcher.widgets import fmt_bytes
 
-REAL_BASALT_ROOT = Path("E:/Text_Generation/basalt-v0.11.0-windows-x64")
-REAL_BASALT_CONFIG = REAL_BASALT_ROOT / "basalt_config.json"
+def _require_real_flags() -> None:
+    if not (_real_basalt_root() / "data" / "flags.toml").is_file():
+        pytest.skip("Basalt data/flags.toml is not available for model flag tests")
+
+
+def _real_basalt_root() -> Path:
+    import os
+    from basalt_launcher import paths as launcher_paths
+
+    override = os.environ.get("BASALT_TEST_ROOT", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    return launcher_paths.resolve_basalt_root(use_saved=False) or Path("__missing_basalt_root__")
 
 
 async def settle(pilot: Any, pred: Any, timeout: float = 3.5) -> bool:
@@ -211,8 +222,9 @@ def _setup_env(tmp_path: Path) -> tuple[FakeAppContext, _StubCatalog, Path, dict
     inst.snapshot_obj.mode = "runtime"
     inst.snapshot_obj.phase = "running"
     ctx._families[str(tmp_root)] = stub
-    if REAL_BASALT_ROOT.is_dir():
-        ctx._flags[str(tmp_root)] = FlagCatalog(REAL_BASALT_ROOT)
+    flag_root = _real_basalt_root()
+    if (flag_root / "data" / "flags.toml").is_file():
+        ctx._flags[str(tmp_root)] = FlagCatalog(flag_root)
 
     ctx.current_client().models_data = [
         {
@@ -422,7 +434,8 @@ def test_sleep_unsupported_and_stopped_server_start_load(tmp_path: Path) -> None
 
 
 def test_add_model_button_always_opens_wizard_and_writes_backup(tmp_path: Path) -> None:
-    real_before = _sha256(REAL_BASALT_CONFIG)
+    _require_real_flags()
+    real_before = _sha256(_real_basalt_root() / "basalt_config.json")
 
     async def run() -> None:
         ctx, _stub, cfg_path, _paths = _setup_env(tmp_path)
@@ -498,7 +511,7 @@ def test_add_model_button_always_opens_wizard_and_writes_backup(tmp_path: Path) 
         ctx.close()
 
     asyncio.run(run())
-    assert _sha256(REAL_BASALT_CONFIG) == real_before
+    assert _sha256(_real_basalt_root() / "basalt_config.json") == real_before
 
 
 def test_wizard_known_select_and_scan_folder_updates_tree_and_settings(tmp_path: Path) -> None:
@@ -564,7 +577,8 @@ def test_load_unconfigured_guard_opens_add_wizard(tmp_path: Path) -> None:
 
 
 def test_edit_entry_inline_validation_and_confirmed_save(tmp_path: Path) -> None:
-    real_before = _sha256(REAL_BASALT_CONFIG)
+    _require_real_flags()
+    real_before = _sha256(_real_basalt_root() / "basalt_config.json")
 
     async def run() -> None:
         ctx, _stub, cfg_path, _paths = _setup_env(tmp_path)
@@ -628,7 +642,7 @@ def test_edit_entry_inline_validation_and_confirmed_save(tmp_path: Path) -> None
         ctx.close()
 
     asyncio.run(run())
-    assert _sha256(REAL_BASALT_CONFIG) == real_before
+    assert _sha256(_real_basalt_root() / "basalt_config.json") == real_before
 
 
 def test_remove_config_never_deletes_file_and_last_model_guard(tmp_path: Path) -> None:
@@ -675,6 +689,7 @@ def _plan_result_ram(fits_map: dict[str, dict[str, int]]) -> GpuPlanResult:
 
 
 def test_gpu_plan_modal_verdicts_suggested_values_and_apply(tmp_path: Path, monkeypatch: Any) -> None:
+    _require_real_flags()
     calls: list[dict[str, Any]] = []
     fits_map = {
         "int8": {"starts": 849920, "fits": 0},
@@ -841,6 +856,7 @@ def test_failed_reason_parked_and_active_toggle_focus_hints(tmp_path: Path) -> N
 
 
 def test_add_wizard_minimal_path_only_submit_and_bad_context(tmp_path: Path) -> None:
+    _require_real_flags()
     async def run() -> None:
         ctx, _stub, cfg_path, _paths = _setup_env(tmp_path)
         view = ModelsView()

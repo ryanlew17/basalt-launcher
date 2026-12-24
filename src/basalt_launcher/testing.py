@@ -479,8 +479,8 @@ class FakeManagedInstance:
                 "server": {"port": info.port, "host": info.host},
                 "engine": {},
                 "models": [
-                    {"model": "E:/LLM_Models/basalt/Qwen4-35B-A3B/Qwen4-35B-A3B-NVFP4.basalt", "alias": "claude-haiku-5.5", "kv": "int8", "gpu": "0"},
-                    {"model": "E:/LLM_Models/basalt/Qwen4-35B-A3B/Qwen4-35B-A3B-abliterated-NVFP4.basalt", "alias": "claude-haiku-5.5-abliterated", "kv": "int8", "gpu": "0"},
+                    {"model": "C:/models/Qwen4-35B-A3B/Qwen4-35B-A3B-NVFP4.basalt", "alias": "claude-haiku-5.5", "kv": "int8", "gpu": "0"},
+                    {"model": "C:/models/Qwen4-35B-A3B/Qwen4-35B-A3B-abliterated-NVFP4.basalt", "alias": "claude-haiku-5.5-abliterated", "kv": "int8", "gpu": "0"},
                 ],
             }, indent=2),
             encoding="utf-8",
@@ -629,8 +629,10 @@ class FakeSupervisor:
 
 class FakeAppContext:
     def __init__(self, root: Path | str | None = None) -> None:
-        default_root = Path("E:/Text_Generation/basalt-v0.11.0-windows-x64")
-        self.root = Path(root) if root is not None else (default_root if default_root.is_dir() else Path.cwd())
+        from basalt_launcher import paths as launcher_paths
+
+        default_root = launcher_paths.resolve_basalt_root(use_saved=False) or Path.cwd()
+        self.root = Path(root) if root is not None else default_root
         self.api_key: str | None = None
         self._tmp = Path(tempfile.mkdtemp(prefix="basalt-launcher-testctx-"))
         self.supervisor = FakeSupervisor(self.root, data_dir=self._tmp / "sup")

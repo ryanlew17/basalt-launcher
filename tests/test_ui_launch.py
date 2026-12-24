@@ -21,9 +21,6 @@ from basalt_launcher.testing import FakeAppContext, HostApp
 from basalt_launcher.types import ActionResult, EnvironmentProfile, ModelRecipe
 
 
-REAL_CFG = Path("E:/Text_Generation/basalt-v0.11.0-windows-x64/basalt_config.json")
-
-
 async def settle(pilot: Any, predicate: Callable[[], bool], timeout: float = 4.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -89,7 +86,9 @@ def _write_profile_fixtures(
     basalt_root: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[FakeAppContext, ProfileStore, Path, dict[str, Any], bytes]:
-    real_bytes = REAL_CFG.read_bytes() if REAL_CFG.exists() else b""
+    if not (basalt_root / "data" / "flags.toml").is_file():
+        pytest.skip("Basalt data/flags.toml is not available for launch view tests")
+    real_bytes = (basalt_root / "basalt_config.json").read_bytes() if (basalt_root / "basalt_config.json").is_file() else b""
     tmp_root = tmp_path / "basalt-root"
     (tmp_root / "bin").mkdir(parents=True)
     (tmp_root / "data").mkdir(parents=True)
@@ -227,7 +226,7 @@ def test_wide_geometry_and_rendered_labels_140x38(tmp_path: Path, basalt_root: P
             view.focus_default()
             assert app.focused is not None
             assert 1 <= len(view.key_hints()) <= 7
-            assert hashlib.sha256(REAL_CFG.read_bytes()).hexdigest() == hashlib.sha256(real_bytes).hexdigest()
+            assert hashlib.sha256((basalt_root / "basalt_config.json").read_bytes()).hexdigest() == hashlib.sha256(real_bytes).hexdigest()
 
     asyncio.run(run())
 
@@ -616,7 +615,7 @@ def test_apply_to_config_confirm_backup_and_real_config_untouched(tmp_path: Path
 
     asyncio.run(run())
     if real_sha_before is not None:
-        assert hashlib.sha256(REAL_CFG.read_bytes()).hexdigest() == real_sha_before
+        assert hashlib.sha256((basalt_root / "basalt_config.json").read_bytes()).hexdigest() == real_sha_before
 
 
 def test_profile_crud_rename_import_export_and_delete_last(tmp_path: Path, basalt_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:

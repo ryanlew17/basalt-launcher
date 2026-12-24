@@ -1,8 +1,32 @@
+# Virtual environments and local runtime data
 .venv/
 data/
+
+# Python bytecode and packaging artifacts
 __pycache__/
 *.py[cod]
 *.egg-info/
-.pytest_cache/
 build/
 dist/
+
+# Test and type-check caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# uv / local caches
+.uv-cache/
+
+# Environment secrets (never commit API keys)
+.env
+.env.*
+!.env.example
+
+# Logs and OS metadata
+*.log
+Thumbs.db
+desktop.ini
+.DS_Store

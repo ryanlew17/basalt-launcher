@@ -11,9 +11,6 @@ import pytest
 from basalt_launcher import doctor, paths
 from basalt_launcher.doctor import check_config_text, run_config_check, run_doctor
 
-REAL_BASALT_ROOT = Path(r"E:\Text_Generation\basalt-v0.11.0-windows-x64")
-
-
 def _ephemeral_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
@@ -21,9 +18,16 @@ def _ephemeral_port() -> int:
 
 
 def _real_root_or_skip() -> Path:
-    if not paths.basalt_executable(REAL_BASALT_ROOT).is_file():
+    import os
+
+    override = os.environ.get("BASALT_TEST_ROOT", "").strip()
+    if override:
+        root = Path(override).expanduser().resolve()
+    else:
+        root = paths.resolve_basalt_root(use_saved=False) or Path("__missing_basalt_root__")
+    if not paths.basalt_executable(root).is_file():
         pytest.skip("Real Basalt installation binary is not present.")
-    return REAL_BASALT_ROOT
+    return root
 
 
 def test_run_config_check_valid_and_invalid(tmp_path: Path) -> None:
