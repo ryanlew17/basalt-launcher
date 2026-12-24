@@ -15,6 +15,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal
 from textual.events import Key
 from textual.screen import ModalScreen
+from rich.text import Text
 from textual.widgets import ContentSwitcher, Input, Select, Static, Tab, Tabs, TextArea
 
 from basalt_launcher import paths
@@ -30,7 +31,7 @@ from basalt_launcher.screens.requests import RequestsView
 from basalt_launcher.screens.system import SystemView
 from basalt_launcher.theme import load_global_css, register_themes
 from basalt_launcher.types import RuntimeSnapshot, clean_error_message
-from basalt_launcher.widgets import StatusBadge
+from basalt_launcher.widgets import StatusBadge, render_key_hints
 
 TAB_DEFINITIONS: list[tuple[str, str, str, str]] = [
     ("dashboard", "nav-dashboard", "view-dashboard", "1 Overview"),
@@ -60,54 +61,60 @@ class BasaltLauncherApp(App):
 
     #app-title {
         width: auto;
-        text-style: bold;
-        color: $primary;
+        height: 3;
+        content-align: left middle;
         padding-right: 1;
     }
 
     #header-version {
         width: auto;
-        color: $text-muted;
-        margin-right: 2;
-    }
-
-    #header-main Static {
-        height: 3;
-        content-align: left middle;
-    }
-
-    #header-main StatusBadge {
         height: 1;
-        content-align: left middle;
+        color: #9fb0c9;
+        background: #1f2d44;
+        padding: 0 1;
+        margin-right: 2;
     }
 
     #root-label {
         width: 1fr;
-        color: $secondary;
+        height: 3;
+        content-align: left middle;
+        color: #7d8ea8;
         text-overflow: ellipsis;
         margin-right: 2;
     }
 
-    #global-instance-select {
-        width: 28;
+    #global-toks {
+        width: auto;
         height: 3;
-    }
-
-    #global-status-badge {
-        margin-left: 2;
+        content-align: right middle;
+        color: $success;
+        text-style: bold;
+        padding: 0 1;
         margin-right: 1;
     }
 
-    #global-toks {
-        width: 14;
-        color: $success;
-        text-style: bold;
+    #global-status-badge {
+        height: 1;
+        width: auto;
+        margin-left: 1;
+        margin-right: 2;
+    }
+
+    #global-instance-select {
+        width: 26;
+        height: 3;
+        margin-left: 0;
     }
 
     #nav-tabs {
         height: 2;
         width: 1fr;
         background: $surface;
+    }
+
+    #nav-tabs Tab {
+        padding: 0 2;
     }
 
     #main-switcher {
@@ -118,10 +125,10 @@ class BasaltLauncherApp(App):
     #keybar {
         height: 1;
         width: 1fr;
-        background: $panel;
+        background: #0a0e16;
         color: $foreground;
         padding: 0 1;
-        text-overflow: ellipsis;
+        overflow: hidden hidden;
     }
     """
 
@@ -177,10 +184,15 @@ class BasaltLauncherApp(App):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="header-main"):
-            yield Static("Basalt Launcher", id="app-title", markup=False)
+            title = Text()
+            title.append("Basalt ", style="bold #2dd4bf")
+            title.append("Launcher", style="bold #f8fafc")
+            yield Static(title, id="app-title", markup=False)
             yield Static("", id="header-version", markup=False)
             yield Static(str(self._root), id="root-label", markup=False)
-            yield Select([("All instances", "__all__")], value="__all__", allow_blank=False, compact=True, id="global-instance-select")
+            sel = Select([("All instances", "__all__")], value="__all__", allow_blank=False, id="global-instance-select")
+            sel.tooltip = "Switch active Basalt instance"
+            yield sel
             yield StatusBadge("Stopped", "muted", id="global-status-badge")
             yield Static("", id="global-toks", markup=False)
         yield Tabs(*(Tab(label, id=nav_id) for _, nav_id, _, label in TAB_DEFINITIONS), id="nav-tabs")
@@ -456,10 +468,16 @@ class BasaltLauncherApp(App):
                 hints = list(getter() or [])[:7]
         except Exception:
             hints = []
-        left = "  ".join(f"{k} {label}" for k, label in hints if label)
-        right = "Ctrl+K Palette  ? Help  q Quit"
-        text = f" {left}   |   {right}" if left else f" 1-6 Tabs   |   {right}"
-        self.query_one("#keybar", Static).update(text)
+        right_hints = [("1-6", "Tabs"), ("Ctrl+K", "Palette"), ("?", "Help"), ("q", "Quit")]
+        try:
+            kb = self.query_one("#keybar", Static)
+        except Exception:
+            return
+        content_w = max(0, (kb.size.width or self.size.width) - 2)
+        kb.update(render_key_hints(hints, right_hints, width=content_w))
+
+    def on_resize(self) -> None:
+        self._update_keybar()
 
     def on_key(self, event: Key) -> None:
         if len(self.screen_stack) > 1 or isinstance(self.screen, ModalScreen):
@@ -576,8 +594,8 @@ class BasaltLauncherApp(App):
         elif snap.phase in ("loading", "starting") or snap.mode == "runtime":
             kind = "warn"
         label = snap.status or "Stopped"
-        badge.update_badge(f"{label} #{snap.port}", kind)
-        toks.update(f"{snap.tok_s:.1f} tok/s" if isinstance(snap.tok_s, (int, float)) else (f"q:{snap.queued}" if snap.queued else "-"))
+        badge.update_badge(f"{label} :{snap.port}", kind)
+        toks.update(f"{snap.tok_s:.1f} tok/s" if isinstance(snap.tok_s, (int, float)) else (f"q:{snap.queued}" if snap.queued else ""))
 
     def _apply_header_error(self, message: str) -> None:
         self.query_one("#global-status-badge", StatusBadge).update_badge("Status unavailable", "warn")

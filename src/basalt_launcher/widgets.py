@@ -5,9 +5,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from rich.style import Style
+from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Label, ProgressBar, Sparkline, Static
+
+from basalt_launcher.theme import KEY_CHIP_BG, KEY_CHIP_FG, KEY_LABEL_FG
 
 
 def fmt_bytes(value: Any, decimals: int = 1) -> str:
@@ -39,6 +43,68 @@ def fmt_mib(value: Any, decimals: int = 0) -> str:
     if n >= 1024:
         return f"{n / 1024:.1f} GiB"
     return f"{n:.{decimals}f} MiB"
+
+
+def _key_chip_item(key: str, label: str) -> Text:
+    item = Text()
+    item.append(f" {key} ", Style(bgcolor=KEY_CHIP_BG, color=KEY_CHIP_FG, bold=True))
+    item.append(label, Style(color=KEY_LABEL_FG))
+    return item
+
+
+def render_key_hints(
+    hints: Sequence[tuple[str, str]],
+    global_hints: Sequence[tuple[str, str]] | None = None,
+    width: int = 0,
+) -> Text:
+    """Render key badge chips plus labels with right-aligned global hints.
+
+    Plain text keeps '<key> <label>' contiguous inside each chip/label pair.
+    """
+    left_items = [_key_chip_item(str(k), str(lbl)) for k, lbl in hints if lbl]
+    right_items = [_key_chip_item(str(k), str(lbl)) for k, lbl in (global_hints or []) if lbl]
+
+    def join_items(items: list[Text]) -> Text:
+        out = Text()
+        for i, it in enumerate(items):
+            if i:
+                out.append("  ")
+            out.append_text(it)
+        return out
+
+    left_plain = join_items(left_items)
+    right_plain = join_items(right_items)
+    out = Text()
+    if width and width > 0:
+        right_w = right_plain.cell_len if right_items else 0
+        if right_items and right_w + 4 <= width:
+            budget = width - right_w - 4
+            chosen: list[Text] = []
+            used = 0
+            for it in left_items:
+                add = it.cell_len + (2 if chosen else 0)
+                if used + add > budget:
+                    break
+                chosen.append(it)
+                used += add
+            left_plain = join_items(chosen)
+            gap = max(2, width - left_plain.cell_len - right_w)
+            out.append_text(left_plain)
+            if right_items:
+                out.append(" " * gap)
+                out.append_text(right_plain)
+            return out
+        out.append_text(left_plain)
+        if right_items:
+            out.append("    ")
+            out.append_text(right_plain)
+        return out
+
+    out.append_text(left_plain)
+    if left_items and right_items:
+        out.append("    ")
+    out.append_text(right_plain)
+    return out
 
 
 class StatusBadge(Static):

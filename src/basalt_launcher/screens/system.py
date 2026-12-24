@@ -227,14 +227,14 @@ class SystemView(Widget):
         height: auto;
         max-height: 10;
         width: 1fr;
-        border: round $primary 40%;
+        border: solid #26334a;
         background: $surface;
         padding: 0 1;
     }
     #config-check-scroll {
         height: 1fr;
         width: 1fr;
-        border: round $secondary 40%;
+        border: solid #26334a;
         background: $surface;
         padding: 0 1;
     }
@@ -1033,7 +1033,7 @@ class ConfigEditorModal(ModalScreen[dict[str, Any] | None]):
         max-width: 96%;
         max-height: 92%;
         background: $surface;
-        border: round $primary;
+        border: solid $primary;
         padding: 1 2;
         layout: vertical;
     }

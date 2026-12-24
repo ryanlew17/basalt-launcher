@@ -153,34 +153,30 @@ class LogsView(Widget):
                 id="log-mode",
                 value="native",
                 allow_blank=False,
-                compact=True,
             )
             yield Select(
                 [("All levels", "all"), ("Warn+", "warn"), ("Errors", "error")],
                 id="log-level",
                 value="all",
                 allow_blank=False,
-                compact=True,
             )
             yield Select(
                 [("All src", "all"), ("Server", "srv"), ("Engine", "eng")],
                 id="log-source",
                 value="all",
                 allow_blank=False,
-                compact=True,
             )
             yield Input(placeholder="Filter logs (/)", id="log-filter")
         with Horizontal(id="log-toolbar-2"):
             yield Checkbox("Regex", value=False, id="log-regex")
             yield StatusBadge("LIVE", "ok", id="log-state", markup=False)
             yield Static("0 lines", id="log-status-note", markup=False)
-            yield Button("Follow", compact=True, id="btn-follow", tooltip="Toggle auto-follow (f)")
-            yield Button("Pause", compact=True, id="btn-pause", tooltip="Pause display updates (p)")
-            yield Button("Wrap", compact=True, id="btn-wrap", tooltip="Toggle line wrapping")
-            yield Button("Export", compact=True, id="btn-export", tooltip="Export visible lines (E)")
+            yield Button("Follow", id="btn-follow", tooltip="Toggle auto-follow (f)")
+            yield Button("Pause", id="btn-pause", tooltip="Pause display updates (p)")
+            yield Button("Wrap", id="btn-wrap", tooltip="Toggle line wrapping")
+            yield Button("Export", id="btn-export", tooltip="Export visible lines (E)")
             yield Button(
                 "Clear",
-                compact=True,
                 id="btn-clear-view",
                 tooltip="Clears local display only",
             )

@@ -21,6 +21,7 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, RichLog, Select, Static, TextArea
 
+from basalt_launcher.md_inline import render_markdown_lines
 from basalt_launcher.modals import ConfirmModal
 from basalt_launcher.types import ApiError, clean_error_message
 
@@ -240,61 +241,93 @@ class PromptLabModal(ModalScreen[None]):
         height: 88%;
         max-width: 96%;
         max-height: 92%;
-        background: $surface;
-        border: round $primary;
+        background: $background;
+        border: solid $primary;
         padding: 0 1;
         layout: vertical;
+    }
+    #pl-header {
+        height: 1;
+        width: 1fr;
+        margin-bottom: 1;
+        color: $primary;
+        text-style: bold;
     }
     #pl-top-bar {
         height: 3;
         width: 1fr;
         layout: horizontal;
+        align-vertical: middle;
+        margin-bottom: 1;
     }
     #pl-top-bar Select {
         height: 3;
-        margin-right: 1;
     }
     #pl-top-bar Input {
         height: 3;
-        margin-left: 0;
+    }
+    #pl-top-bar .pl-label {
+        width: auto;
+        height: 3;
+        content-align: left middle;
+        color: #8b9bb4;
+        padding-right: 1;
+        background: transparent;
+    }
+    #pl-top-bar .pl-gap {
+        margin-left: 2;
     }
     #pl-model {
-        width: 28;
+        width: 30;
     }
     #pl-effort {
         width: 22;
     }
     #pl-max-tokens {
-        width: 12;
+        width: 11;
     }
     #pl-status {
         height: 1;
         width: 1fr;
-        color: $text-muted;
+        color: #8b9bb4;
+        margin-bottom: 0;
     }
     #pl-log {
         height: 1fr;
         width: 1fr;
+        background: #0f1622;
+        border: solid #26334a;
+        padding: 0 1;
+        border-title-color: $primary;
+        scrollbar-size: 1 1;
     }
     #pl-input {
         height: 5;
         width: 1fr;
-        margin-top: 0;
+        margin-top: 1;
+        background: #0e1522;
+        border: solid #2e3c54;
     }
     #pl-actions {
         height: 3;
         width: 1fr;
         layout: horizontal;
+        align-vertical: middle;
+        margin-top: 1;
     }
     #pl-actions Button {
         height: 3;
         margin-right: 1;
     }
+    #pl-actions .pl-spacer {
+        width: 1fr;
+        height: 1;
+    }
     #pl-send { width: 11; }
-    #pl-answer-now { width: 16; }
-    #pl-stop { width: 10; }
-    #pl-new-chat { width: 14; }
-    #pl-close { width: 11; }
+    #pl-answer-now { width: 17; }
+    #pl-stop { width: 11; }
+    #pl-new-chat { width: 15; }
+    #pl-close { width: 11; margin-right: 0; }
     """
 
     def __init__(
@@ -333,30 +366,35 @@ class PromptLabModal(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="pl-dialog"):
+            yield Static("Prompt Lab  -  streaming chat and reasoning controls", id="pl-header", markup=False)
             with Horizontal(id="pl-top-bar"):
+                yield Static("Model", classes="pl-label", markup=False)
                 yield Select(
                     [],
                     id="pl-model",
-                    compact=True,
                     allow_blank=True,
                     value=Select.NULL,
                 )
+                yield Static("Effort", classes="pl-label pl-gap", markup=False)
                 yield Select(
                     [("Model default", "")],
                     id="pl-effort",
                     value="",
-                    compact=True,
                     allow_blank=False,
                 )
-                yield Input(value="1024", id="pl-max-tokens", placeholder="max tokens", compact=True)
+                yield Static("Max tokens", classes="pl-label pl-gap", markup=False)
+                yield Input(value="1024", id="pl-max-tokens", placeholder="max tokens")
             yield Static("Loading models... | Send (Ctrl+Enter)", id="pl-status", markup=False)
-            yield RichLog(id="pl-log", wrap=True, markup=False, auto_scroll=True)
+            log = RichLog(id="pl-log", wrap=True, markup=False, auto_scroll=True)
+            log.border_title = "Conversation"
+            yield log
             yield TextArea(placeholder="Type a message... (Ctrl+Enter to send, Enter for newline)", id="pl-input")
             with Horizontal(id="pl-actions"):
                 yield Button("Send", id="pl-send", variant="primary")
                 yield Button("Answer now", id="pl-answer-now", variant="warning")
                 yield Button("Stop", id="pl-stop")
                 yield Button("New chat", id="pl-new-chat")
+                yield Static("", classes="pl-spacer")
                 yield Button("Close", id="pl-close")
 
     def on_mount(self) -> None:
@@ -486,7 +524,7 @@ class PromptLabModal(ModalScreen[None]):
                     efforts.append(s)
         opts: list[tuple[str, str]] = [("Model default", "")]
         for e in efforts:
-            opts.append((f"Effort: {e}"[:24], e))
+            opts.append((e[:24], e))
         sel = self.query_one("#pl-effort", Select)
         prev = "" if sel.value is Select.NULL else str(sel.value)
         self._loading = True
@@ -718,7 +756,9 @@ class PromptLabModal(ModalScreen[None]):
         if log is not None:
             log.clear()
         plain_parts: list[str] = []
-        for ent in entries:
+        for idx, ent in enumerate(entries):
+            if idx:
+                self._emit_blank(log, plain_parts)
             kind = ent["kind"]
             if kind == "user":
                 self._emit_text(log, Text("You", style=USER_STYLE), plain_parts, "You")
@@ -728,17 +768,16 @@ class PromptLabModal(ModalScreen[None]):
                 if ent["reasoning"]:
                     self._emit_text(log, Text("[Thinking]", style=THINKING_STYLE), plain_parts, "[Thinking]")
                     self._emit_body(log, ent["reasoning"], THINKING_STYLE, plain_parts)
+                    if ent["content"]:
+                        self._emit_blank(log, plain_parts)
                 if ent["content"] or kind == "assistant":
-                    self._emit_body(log, ent["content"], None, plain_parts)
+                    self._emit_md_body(log, ent["content"], plain_parts)
                 if ent["footer"]:
                     self._emit_text(log, Text(ent["footer"], style=MUTED_STYLE), plain_parts, ent["footer"])
-                if kind == "assistant":
-                    plain_parts.append("")
             elif kind == "error":
                 if ent["reasoning"]:
                     self._emit_body(log, ent["reasoning"], THINKING_STYLE, plain_parts)
-                self._emit_body(log, ent["content"], "#f87171", plain_parts)
-                plain_parts.append("")
+                self._emit_body(log, ent["content"], "#fb7185", plain_parts)
         self.transcript_text = "\n".join(plain_parts).strip("\n")
 
     def _emit_text(self, log: RichLog | None, text_obj: Text, plain_parts: list[str], plain: str) -> None:
@@ -746,12 +785,23 @@ class PromptLabModal(ModalScreen[None]):
             log.write(text_obj)
         plain_parts.append(plain)
 
+    def _emit_blank(self, log: RichLog | None, plain_parts: list[str]) -> None:
+        if log is not None:
+            log.write(Text(""))
+        plain_parts.append("")
+
     def _emit_body(self, log: RichLog | None, body: str, style: str | None, plain_parts: list[str]) -> None:
         lines = body.split("\n")
         for ln in lines:
             if log is not None:
                 log.write(Text(ln, style=style) if style else Text(ln))
         plain_parts.extend(lines)
+
+    def _emit_md_body(self, log: RichLog | None, body: str, plain_parts: list[str]) -> None:
+        for text_obj in render_markdown_lines(body):
+            if log is not None:
+                log.write(text_obj)
+            plain_parts.append(text_obj.plain)
 
     def stop_stream(self) -> None:
         if self._stream_stop is not None:
@@ -837,57 +887,88 @@ class BenchmarkModal(ModalScreen[None]):
         height: 88%;
         max-width: 96%;
         max-height: 92%;
-        background: $surface;
-        border: round $primary;
+        background: $background;
+        border: solid $primary;
         padding: 0 1;
         layout: vertical;
+    }
+    #bm-header {
+        height: 1;
+        width: 1fr;
+        color: $primary;
+        text-style: bold;
+        margin-bottom: 1;
     }
     .bm-row {
         height: 3;
         width: 1fr;
         layout: horizontal;
+        align-vertical: middle;
     }
     .bm-row Select {
         height: 3;
-        margin-right: 1;
     }
     .bm-row Input {
         height: 3;
-        margin-right: 1;
+    }
+    .bm-row .bm-label {
+        width: auto;
+        height: 3;
+        content-align: left middle;
+        color: #8b9bb4;
+        padding: 0 1;
+        background: transparent;
+    }
+    .bm-row .bm-label-first {
+        padding-left: 0;
     }
     #bm-preset { width: 36; }
-    #bm-repeats { width: 8; }
-    #bm-fixtures { width: 24; }
+    #bm-repeats { width: 12; }
+    #bm-fixtures { width: 26; }
     #bm-prefill { width: 12; }
     #bm-bin-status {
         width: 1fr;
         height: 3;
+        content-align: left middle;
         color: $text-muted;
-        padding-top: 1;
+        margin-left: 1;
     }
     #bm-guard-status {
-        height: auto;
-        max-height: 2;
+        height: 1;
         width: 1fr;
-        color: $warning;
+        color: #fcd34d;
+        margin-top: 0;
+        text-overflow: ellipsis;
     }
     #bm-log {
         height: 1fr;
         width: 1fr;
+        margin-top: 1;
+        background: #0f1622;
+        border: solid #26334a;
+        padding: 0 1;
+        border-title-color: $primary;
+        scrollbar-size: 1 1;
     }
     #bm-actions {
         height: 3;
         width: 1fr;
         layout: horizontal;
+        align-vertical: middle;
+        margin-top: 1;
     }
     #bm-actions Button {
         height: 3;
         margin-right: 1;
     }
+    #bm-actions .bm-spacer {
+        width: 1fr;
+        height: 1;
+    }
     #bm-run { width: 12; }
-    #bm-stop { width: 10; }
-    #bm-open-term { width: 16; }
-    #bm-close { width: 11; }
+    #bm-stop { width: 11; }
+    #bm-open-term { width: 20; }
+    #bm-close { width: 11; margin-right: 0; }
     """
 
     PRESET_OPTIONS = [
@@ -925,19 +1006,27 @@ class BenchmarkModal(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="bm-dialog"):
+            yield Static("Benchmark  -  basalt-bench runner", id="bm-header", markup=False)
             with Horizontal(classes="bm-row"):
-                yield Select(self.PRESET_OPTIONS, id="bm-preset", value="standard", compact=True, allow_blank=False)
-                yield Input(value="1", id="bm-repeats", placeholder="repeats", compact=True)
+                yield Static("Preset", classes="bm-label bm-label-first", markup=False)
+                yield Select(self.PRESET_OPTIONS, id="bm-preset", value="standard", allow_blank=False)
+                yield Static("Repeats", classes="bm-label", markup=False)
+                yield Input(value="1", id="bm-repeats", placeholder="repeats")
             with Horizontal(classes="bm-row"):
-                yield Input(value="conv,struct,prose", id="bm-fixtures", placeholder="fixtures", compact=True)
-                yield Input(value="16384", id="bm-prefill", placeholder="prefill", compact=True)
+                yield Static("Fixtures", classes="bm-label bm-label-first", markup=False)
+                yield Input(value="conv,struct,prose", id="bm-fixtures", placeholder="fixtures")
+                yield Static("Prefill", classes="bm-label", markup=False)
+                yield Input(value="16384", id="bm-prefill", placeholder="prefill")
                 yield Static("", id="bm-bin-status", markup=False)
             yield Static("Idle guard: not checked yet. Models must be unloaded before running.", id="bm-guard-status", markup=False)
-            yield RichLog(id="bm-log", wrap=True, markup=False, auto_scroll=True)
+            bm_log = RichLog(id="bm-log", wrap=True, markup=False, auto_scroll=True)
+            bm_log.border_title = "Output"
+            yield bm_log
             with Horizontal(id="bm-actions"):
                 yield Button("Run", id="bm-run", variant="primary")
                 yield Button("Stop", id="bm-stop")
                 yield Button("Ext. terminal", id="bm-open-term")
+                yield Static("", classes="bm-spacer")
                 yield Button("Close", id="bm-close")
 
     def on_mount(self) -> None:

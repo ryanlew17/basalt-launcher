@@ -55,7 +55,7 @@ class DashboardView(Widget):
     }
     #dash-header {
         width: 1fr;
-        height: 2;
+        height: 4;
         layout: vertical;
         background: $surface;
         padding: 0 1;
@@ -65,24 +65,32 @@ class DashboardView(Widget):
         height: 1;
         layout: horizontal;
         align-vertical: middle;
+        background: $surface;
     }
     #inst-summary {
         width: 1fr;
         height: 1;
+        background: $surface;
         text-overflow: ellipsis;
     }
     #server-badge {
         margin-left: 1;
+        height: 1;
     }
     #lifecycle-bar {
         width: 1fr;
-        height: 1;
+        height: 3;
         layout: horizontal;
         align-vertical: middle;
+        background: $surface;
     }
     #lifecycle-bar Button {
-        min-width: 6;
+        min-width: 0;
+        height: 3;
         margin: 0 1 0 0;
+    }
+    #lifecycle-bar #btn-refresh {
+        margin-left: 1;
     }
     #metrics-grid {
         width: 1fr;
@@ -95,6 +103,9 @@ class DashboardView(Widget):
         height: 7;
         min-height: 7;
         margin: 0 1 0 0;
+    }
+    #metrics-grid StatCard:last-child {
+        margin-right: 0;
     }
     #metrics-grid StatCard .stat-sub {
         height: auto;
@@ -131,6 +142,9 @@ class DashboardView(Widget):
         min-height: 5;
         margin: 0 1 0 0;
         padding: 0 1;
+    }
+    #gpu-row GpuCard:last-child {
+        margin-right: 0;
     }
     #gpu-row GpuCard .gpu-name {
         height: 1;
@@ -173,13 +187,16 @@ class DashboardView(Widget):
         width: 1fr;
         height: 1fr;
         layout: horizontal;
+        margin-top: 1;
     }
     #models-panel {
         width: 3fr;
         height: 1fr;
-        border: round $primary 40%;
+        border: solid #26334a;
         background: $surface;
         padding: 0 1;
+        border-title-color: $primary;
+        border-title-style: bold;
     }
     #models-table {
         width: 1fr;
@@ -188,14 +205,17 @@ class DashboardView(Widget):
     #endpoints-panel {
         width: 2fr;
         height: 1fr;
-        border: round $secondary 40%;
+        border: solid #26334a;
         background: $surface;
         padding: 0 1;
         margin-left: 1;
+        border-title-color: $secondary;
+        border-title-style: bold;
     }
     #server-panel {
         width: 1fr;
         height: auto;
+        background: $surface;
     }
     #recent-activity {
         width: 1fr;
@@ -203,25 +223,32 @@ class DashboardView(Widget):
         max-height: 6;
         margin-top: 1;
         color: $foreground;
-        border-top: solid $boost;
+        background: $surface;
+        border-top: solid #26334a;
+        padding-top: 0;
     }
     #bottom-bar {
         width: 1fr;
         height: 3;
         layout: horizontal;
         align-vertical: middle;
-        background: $panel;
+        background: $surface;
         padding: 0 1;
+        margin-top: 1;
     }
     #bottom-bar Button {
-        min-width: 8;
-        height: 1;
+        min-width: 0;
+        height: 3;
         margin: 0 1 0 0;
+    }
+    #bottom-bar #btn-clear-cache {
+        margin-left: 2;
     }
     #all-inst-table {
         width: 1fr;
         height: 1fr;
-        border: round $primary 40%;
+        border: solid #26334a;
+        border-title-color: $primary;
     }
     """
 
@@ -268,16 +295,16 @@ class DashboardView(Widget):
                     yield Static("Loading instance...", id="inst-summary", markup=False)
                     yield StatusBadge("...", "muted", id="server-badge")
                 with Horizontal(id="lifecycle-bar"):
-                    yield Button("Start", id="btn-start", variant="primary", compact=True)
-                    yield Button("Start Lazy", id="btn-start-lazy", compact=True)
-                    yield Button("Discover", id="btn-discover", compact=True)
-                    yield Button("Stop", id="btn-stop", variant="error", compact=True)
-                    yield Button("Restart", id="btn-restart", compact=True)
-                    yield Button("Pause", id="btn-dash-pause", variant="warning", compact=True)
-                    yield Button("Load", id="btn-dash-load", compact=True)
-                    yield Button("Unload", id="btn-dash-unload", compact=True)
-                    yield Button("All", id="btn-all-view", compact=True)
-                    yield Button("Refresh", id="btn-refresh", compact=True)
+                    yield Button("Start", id="btn-start", variant="primary")
+                    yield Button("Start Lazy", id="btn-start-lazy")
+                    yield Button("Discover", id="btn-discover")
+                    yield Button("Stop", id="btn-stop", variant="error")
+                    yield Button("Restart", id="btn-restart")
+                    yield Button("Pause", id="btn-dash-pause", variant="warning")
+                    yield Button("Load", id="btn-dash-load")
+                    yield Button("Unload", id="btn-dash-unload")
+                    yield Button("All", id="btn-all-view")
+                    yield Button("Refresh", id="btn-refresh")
             with Horizontal(id="metrics-grid"):
                 yield StatCard("Decode Speed", "idle", "Waiting for server", sparkline=True, id="card-toks")
                 yield _KvStatCard("KV Cache & Slots", "-", "slots -/- active", id="card-kv")
@@ -297,12 +324,12 @@ class DashboardView(Widget):
                     yield Static("", id="server-panel", markup=False)
                     yield Static("", id="recent-activity", markup=False)
             with Horizontal(id="bottom-bar"):
-                yield Button("Prompt Lab", id="btn-prompt-lab", compact=True)
-                yield Button("Benchmark", id="btn-bench", compact=True)
-                yield Button("Clear cache", id="btn-clear-cache", compact=True)
-                yield Button("VRAM", id="btn-vram", compact=True)
-                yield Button("Copy OpenAI URL", id="btn-copy-api", compact=True)
-                yield Button("Open Web", id="btn-open-web", compact=True)
+                yield Button("Prompt Lab", id="btn-prompt-lab")
+                yield Button("Benchmark", id="btn-bench")
+                yield Button("Clear cache", id="btn-clear-cache")
+                yield Button("VRAM", id="btn-vram")
+                yield Button("Copy OpenAI URL", id="btn-copy-api")
+                yield Button("Open Web", id="btn-open-web")
         with Vertical(id="all-dash") as all_dash:
             yield DataTable(id="all-inst-table", cursor_type="row")
 
@@ -727,14 +754,23 @@ class DashboardView(Widget):
 
         summary = self.query_one("#inst-summary", Static)
         t = Text()
-        t.append(p["instance_name"], style="bold")
-        t.append(f"  PID {snap.pid if snap.pid else '-'}", style="bold cyan")
-        own_txt = ("owned" if snap.owned else "attached") if self._running else "stopped"
-        t.append(f"  |  {own_txt}  |  port {snap.port} {snap.port_state}", style="default")
+        t.append(str(p["instance_name"]), style="bold #f8fafc")
+        t.append("   |   ", style="#334155")
+        t.append("PID ", style="#8b9bb4")
+        t.append(str(snap.pid if snap.pid else "-"), style="bold #e6edf7")
+        t.append("   |   ", style="#334155")
+        t.append("Port ", style="#8b9bb4")
+        pstate = str(snap.port_state or "-")
+        port_col = "#4ade80" if pstate in ("Basalt", "Free") else ("#fcd34d" if pstate == "Starting" else "#fb7185")
+        t.append(f"{snap.port} ", style=f"bold {port_col}")
+        t.append(pstate, style=port_col)
+        t.append("   |   ", style="#334155")
         prof = snap.profile_name or p["profile_id"] or "-"
-        t.append(f"  |  profile {prof}", style="cyan")
+        t.append("Profile ", style="#8b9bb4")
+        t.append(str(prof), style="#7dd3fc")
         if self._last_error and self._running:
-            t.append(f"  |  {self._last_error}", style="#ff6b6b")
+            t.append("   ", style="")
+            t.append(f"Error: {self._last_error}", style="#fb7185")
         summary.update(t)
 
         vis = {
@@ -1110,12 +1146,13 @@ class DashboardView(Widget):
         if isinstance(ts, (int, float)) and ts > 0:
             up_s = max(0.0, time.time() - float(ts))
         up_txt = self._fmt_uptime(up_s) if up_s is not None else "-"
-        lines = [
-            f"{'Mode':<11}{mode_txt}",
-            f"{'PID':<11}{str(snap.pid or '-') + '  Up ' + up_txt}",
+        panel_t = Text()
+        info_rows: list[tuple[str, str, str]] = [
+            ("Mode", mode_txt, "#4ade80" if self._running else "#cbd5e1"),
+            ("PID", str(snap.pid or "-") + "  Up " + up_txt, "#e6edf7"),
         ]
         if self._last_error and self._running:
-            lines.append(f"{'Error:':<11}{self._last_error}")
+            info_rows.append(("Error", self._last_error, "#fb7185"))
         api = self._api_url
         web = self._web_url
         for label, url in (
@@ -1126,11 +1163,17 @@ class DashboardView(Widget):
             ("Docs", f"{web}/docs"),
             ("Metrics", f"{api}/metrics"),
         ):
-            lines.append(f"{label:<11}{url}")
-        self.query_one("#server-panel", Static).update("\n".join(lines))
+            info_rows.append((label, url, "#7dd3fc"))
+        for i, (label, val, col) in enumerate(info_rows):
+            if i:
+                panel_t.append("\n")
+            panel_t.append(f"{label:<11}", style="#8b9bb4")
+            panel_t.append(val, style=col)
+        self.query_one("#server-panel", Static).update(panel_t)
 
         reqs = metrics.get("requests") if isinstance(metrics.get("requests"), list) else []
-        act_lines = ["Recent activity"]
+        act_t = Text()
+        act_t.append("Recent activity", style="bold #2dd4bf")
         for r in reversed(reqs[-3:]):
             if not isinstance(r, dict):
                 continue
@@ -1141,8 +1184,11 @@ class DashboardView(Widget):
             hit_txt = f"hit {float(hit) * 100:.0f}%" if isinstance(hit, (int, float)) else "hit -"
             ttft = r.get("ttft_s")
             ttft_txt = f"ttft {float(ttft):.2f}s" if isinstance(ttft, (int, float)) else "ttft -"
-            act_lines.append(f"{model} {tok_txt} {hit_txt} {ttft_txt}")
-        self.query_one("#recent-activity", Static).update("\n".join(act_lines))
+            act_t.append("\n")
+            act_t.append(f"{model:<15}", style="#cbd5e1")
+            act_t.append(f"{tok_txt}  ", style="#4ade80")
+            act_t.append(f"{hit_txt}  {ttft_txt}", style="#8b9bb4")
+        self.query_one("#recent-activity", Static).update(act_t)
 
     # ------------------------------------------------------------------
     # Small model/effort/URL helpers

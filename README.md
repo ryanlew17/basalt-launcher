@@ -13,7 +13,8 @@ Basalt Launcher runs completely independently of any `basalt-vX.Y.Z-*` release d
 - Multi-instance supervision: run several independent Basalt servers on different ports and configs, attach to already-running instances, switch between them in one UI, and stop one without touching the others.
 - Live telemetry and logs: SSE state and log streams with automatic polling fallback, sparklines for decode rate, GPU VRAM/utilization meters, request monitor, and startup log capture on disk when HTTP is not up yet.
 - Native-style Logs view: curated console output plus engine warnings and errors, duplicate-tail removal, and a load progress indicator, with a switchable Engine verbose mode.
-- Prompt Lab: built-in streaming chat tester with model-specific reasoning effort tiers and per-request client IDs and session IDs so Answer Now and Stop work reliably.
+- Modern terminal UI: uniform square `solid` borders (no mixed rounded/square boxes), elevated slate surfaces with dark inset input wells, clearly bordered 3-row buttons and dropdowns with accent focus outlines, tonal warning/danger buttons and unmistakable disabled states, thin 1-cell scrollbars, and a bottom key-badge hint bar (view keys on the left, global keys right-aligned on a distinct dark strip).
+- Prompt Lab: built-in streaming chat tester with model-specific reasoning effort tiers and per-request client IDs and session IDs so Answer Now and Stop work reliably. Assistant answers render Markdown with syntax markers kept visible (like modern coding-agent CLIs: `**` stays visible in muted tone while `bold` is genuinely bold; headings, lists, quotes, inline code, code blocks, links, and strikethrough are styled without dropping characters).
 - Benchmark modal: runs `bin/basalt-bench` presets with a hard idle-GPU guard (refuses to run while a managed model is loaded), plus an option to run in an external terminal window.
 
 ## Prerequisites: uv
@@ -62,7 +63,7 @@ Basalt root lookup order:
 3. Saved launcher setting (persisted automatically when you change root in the UI)
 4. Sibling `basalt*` release folders next to this project (newest version first)
 
-For best rendering, use Windows Terminal, WezTerm, Alacritty, or a modern Linux/macOS terminal with truecolor support. All labels and source text are plain ASCII.
+For best rendering, use Windows Terminal, WezTerm, Alacritty, or a modern Linux/macOS terminal with truecolor support. All UI labels and source text are plain ASCII; model responses render full UTF-8 text.
 
 ## The Six Views
 

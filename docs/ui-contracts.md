@@ -64,6 +64,24 @@ Phase-2 UI section where they disagree.
      `#keybar` (e.g. `[("l", "Load"), ("u", "Unload"), ("/", "Filter"), ("e", "Edit entry")]`).
      Keep labels short so keybar fits on one line at 120 columns.
 
+## 2b. Modern design system rules (post-redesign polish)
+
+- `styles.tcss` is loaded as App CSS by BOTH `BasaltLauncherApp` and test `HostApp`, so App CSS
+  overrides every View's `DEFAULT_CSS` regardless of selector specificity. Do not set conflicting
+  bar heights or `min-width` in `styles.tcss` unless intentional.
+- Borders: use `border: solid` only (square 1-cell borders, neutral `#26334a` on panels/cards,
+  `$primary` on modal frames). Never reintroduce `border: round` next to square fills.
+- Controls: Buttons and Selects render at 3 rows with solid borders even if `compact=True` is passed
+  (global CSS overrides compact border/padding). Prefer omitting `compact=True` for new 3-row toolbar
+  buttons/selects. Never override `#keybar` height away from 1 or put borders on 3-row header bars.
+- Keybar: `app._update_keybar()` renders via `widgets.render_key_hints`, which builds colored key
+  chips plus labels on the left and right-aligned global hints on a darker `#0a0e16` strip. Plain
+  text keeps `<key> <label>` contiguous (e.g. `"l Load"`) - keep a single space between key and label.
+- Prompt Lab Markdown: assistant content is styled by `md_inline.render_markdown_lines` which keeps
+  all Markdown characters visible (muted markers, real bold/italic/code styling). Every produced
+  `Text` must satisfy `t.plain == source_line`. Keep reasoning dim italic and never parse model text
+  with `Rich` `markup=True` (model `[...]` tags must never be eaten as Rich markup).
+
 ## 3. AppContext services on `self.app` (implemented by real `BasaltLauncherApp` and `HostApp`/`FakeAppContext`)
 
 Attributes:

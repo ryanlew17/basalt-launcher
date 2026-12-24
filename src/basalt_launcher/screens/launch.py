@@ -192,7 +192,7 @@ class LaunchView(Widget):
         width: 28;
         min-width: 28;
         height: 1fr;
-        border: round $primary 45%;
+        border: solid #26334a;
         background: $surface;
         padding: 0 1;
     }
@@ -224,7 +224,7 @@ class LaunchView(Widget):
         width: 1fr;
         min-width: 44;
         height: 1fr;
-        border: round $primary 45%;
+        border: solid #26334a;
         background: $surface;
         layout: vertical;
     }
@@ -236,7 +236,7 @@ class LaunchView(Widget):
         background: $panel;
     }
     #layer-tabs {
-        height: 3;
+        height: 2;
         width: 100%;
     }
     #editor-switcher {
@@ -309,7 +309,7 @@ class LaunchView(Widget):
         width: 1fr;
         min-width: 34;
         height: 1fr;
-        border: round $secondary 45%;
+        border: solid #26334a;
         background: $surface;
         layout: vertical;
         padding: 0 1;

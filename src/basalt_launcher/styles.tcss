@@ -1,13 +1,27 @@
+/* Basalt Launcher modern dark design system (loaded as App CSS). */
+
 Screen {
     background: $background;
     color: $foreground;
 }
 
-/* Reusable cards and meters */
+/* Thin, subtle scrollbars everywhere */
+* {
+    scrollbar-size: 1 1;
+    scrollbar-color: $scrollbar;
+    scrollbar-color-hover: $scrollbar-hover;
+    scrollbar-color-active: $scrollbar-active;
+    scrollbar-background: $surface;
+}
+
+/* ------------------------------------------------------------------ */
+/* Surfaces, cards and panels: uniform square solid borders            */
+/* ------------------------------------------------------------------ */
+
 StatCard {
     height: auto;
     min-height: 5;
-    border: round $primary 45%;
+    border: solid #26334a;
     background: $surface;
     padding: 0 1;
     margin: 0 1 0 0;
@@ -15,13 +29,13 @@ StatCard {
 
 StatCard .stat-title {
     height: 1;
-    color: $text-muted;
+    color: #8b9bb4;
     text-style: bold;
 }
 
 StatCard .stat-value {
     height: 1;
-    color: $foreground;
+    color: #f1f5f9;
     text-style: bold;
 }
 
@@ -44,7 +58,7 @@ StatCard Sparkline {
 GpuCard {
     height: auto;
     min-height: 4;
-    border: round $secondary 40%;
+    border: solid #26334a;
     background: $surface;
     padding: 0 1;
     margin: 0 1 0 0;
@@ -53,7 +67,7 @@ GpuCard {
 GpuCard .gpu-name {
     height: 1;
     text-style: bold;
-    color: $secondary;
+    color: #7dd3fc;
 }
 
 GpuCard .gpu-sub {
@@ -93,26 +107,49 @@ MeterBar ProgressBar {
 
 ProgressBar {
     width: 1fr;
+    height: 1;
+    background: transparent;
+}
+
+Bar {
+    background: transparent;
+}
+
+Bar > .bar--bar {
+    color: $primary;
+    background: #1e2a3e;
+}
+
+Bar > .bar--complete {
+    color: $success;
+    background: #1e2a3e;
+}
+
+Bar > .bar--indeterminate {
+    color: $warning;
+    background: #1e2a3e;
 }
 
 StatusBadge {
     width: auto;
     height: 1;
     padding: 0 1;
-    background: $boost;
-    color: $foreground;
+    background: #1e2a3e;
+    color: #cbd5e1;
+    text-style: bold;
 }
 
-StatusBadge.badge-ok { background: $success 22%; color: $success; }
-StatusBadge.badge-warn { background: $warning 22%; color: $warning; }
-StatusBadge.badge-error { background: $error 22%; color: $error; }
-StatusBadge.badge-accent { background: $primary 22%; color: $primary; }
-StatusBadge.badge-muted { background: $boost; color: $text-muted; }
+StatusBadge.badge-ok { background: #13382e; color: #4ade80; }
+StatusBadge.badge-warn { background: #3a2c10; color: #fcd34d; }
+StatusBadge.badge-error { background: #3d1b26; color: #fb7185; }
+StatusBadge.badge-accent { background: #123b3a; color: #5eead4; }
+StatusBadge.badge-muted { background: #1c2636; color: #a5b4cf; }
 
 .panel {
-    border: round $primary 35%;
+    border: solid #26334a;
     background: $surface;
     padding: 0 1;
+    border-title-color: $primary;
 }
 
 .panel-title {
@@ -121,20 +158,520 @@ StatusBadge.badge-muted { background: $boost; color: $text-muted; }
     color: $primary;
 }
 
+/* ------------------------------------------------------------------ */
+/* Buttons: consistent 3-row solid-bordered controls                   */
+/* ------------------------------------------------------------------ */
+
+Button,
+Button.-style-default {
+    height: 3;
+    min-width: 8;
+    line-pad: 1;
+    padding: 0;
+    border: solid #2e3c54;
+    background: #1d283a;
+    color: #e6edf7;
+    text-style: none;
+    text-opacity: 1;
+}
+
+Button.-textual-compact,
+Button.-style-default.-textual-compact {
+    height: 3 !important;
+    min-width: 8;
+    line-pad: 1;
+    padding: 0;
+    border: solid #2e3c54 !important;
+    background: #1d283a;
+    color: #e6edf7;
+    text-style: none;
+}
+
+Button:hover,
+Button.-style-default:hover,
+Button.-textual-compact:hover,
+Button.-style-default.-textual-compact:hover {
+    border: solid #4b6085;
+    background: #27364e;
+    color: #ffffff;
+    text-style: none;
+}
+
+Button:focus,
+Button.-style-default:focus,
+Button.-textual-compact:focus,
+Button.-style-default.-textual-compact:focus {
+    border: solid $primary;
+    background: #24344d;
+    color: #ffffff;
+    text-style: bold;
+    background-tint: transparent;
+}
+
+Button.-active,
+Button.-style-default.-active {
+    border: solid #24334a;
+    background: #162032;
+    tint: transparent;
+}
+
+Button.-primary,
+Button.-style-default.-primary,
+Button.-textual-compact.-primary,
+Button.-style-default.-textual-compact.-primary {
+    border: solid $primary;
+    background: $primary;
+    color: #042f2a;
+    text-style: bold;
+}
+
+Button.-primary:hover,
+Button.-style-default.-primary:hover {
+    border: solid #5eead4;
+    background: #5eead4;
+    color: #042f2a;
+}
+
+Button.-primary:focus,
+Button.-style-default.-primary:focus {
+    border: solid #a7f3d0;
+    background: #2dd4bf;
+    color: #042f2a;
+    text-style: bold;
+}
+
+Button.-primary.-active,
+Button.-style-default.-primary.-active {
+    border: solid #14b8a6;
+    background: #14b8a6;
+    color: #042f2a;
+}
+
+Button.-warning,
+Button.-style-default.-warning,
+Button.-textual-compact.-warning {
+    border: solid #7c5e1e;
+    background: #2f2512;
+    color: #fcd34d;
+    text-style: bold;
+}
+
+Button.-warning:hover,
+Button.-style-default.-warning:hover {
+    border: solid #b48a2a;
+    background: #3e3016;
+    color: #fde68a;
+}
+
+Button.-warning:focus,
+Button.-style-default.-warning:focus {
+    border: solid $warning;
+    background: #423215;
+    color: #fde68a;
+    text-style: bold;
+}
+
+Button.-error,
+Button.-style-default.-error,
+Button.-textual-compact.-error {
+    border: solid #7f3044;
+    background: #301924;
+    color: #fb7185;
+    text-style: bold;
+}
+
+Button.-error:hover,
+Button.-style-default.-error:hover {
+    border: solid #e11d48;
+    background: #421e2e;
+    color: #fda4af;
+}
+
+Button.-error:focus,
+Button.-style-default.-error:focus {
+    border: solid #fb7185;
+    background: #4a2131;
+    color: #fecdd3;
+    text-style: bold;
+}
+
+Button.-success,
+Button.-style-default.-success {
+    border: solid #1f6b56;
+    background: #132c26;
+    color: #4ade80;
+    text-style: bold;
+}
+
+Button:disabled,
+Button.-style-default:disabled,
+Button.-textual-compact:disabled,
+Button.-style-default.-textual-compact:disabled,
+Button.-primary:disabled,
+Button.-style-default.-primary:disabled,
+Button.-warning:disabled,
+Button.-style-default.-warning:disabled,
+Button.-error:disabled,
+Button.-style-default.-error:disabled,
+Button.-success:disabled,
+Button:disabled:hover,
+Button.-style-default:disabled:hover {
+    border: solid #222d40 !important;
+    background: #141c28 !important;
+    color: #55647c !important;
+    text-style: none !important;
+    text-opacity: 1 !important;
+    tint: transparent;
+}
+
+/* ------------------------------------------------------------------ */
+/* Inputs, Selects, TextAreas, Checkboxes: dark inset wells            */
+/* ------------------------------------------------------------------ */
+
+Select {
+    height: 3;
+}
+
+Select > SelectCurrent,
+Select.-textual-compact > SelectCurrent {
+    border: solid #2e3c54 !important;
+    background: #0e1522;
+    color: #e6edf7;
+    height: 3;
+    padding: 0 1;
+}
+
+Select:hover > SelectCurrent {
+    border: solid #4b6085 !important;
+    background: #121c2c;
+}
+
+Select:focus > SelectCurrent,
+Select.-textual-compact:focus > SelectCurrent {
+    border: solid $primary !important;
+    background: #101a29;
+    background-tint: transparent;
+}
+
+SelectCurrent Static#label {
+    color: #cbd5e1;
+    background: transparent;
+}
+
+SelectCurrent.-has-value Static#label {
+    color: #e6edf7;
+}
+
+SelectCurrent .arrow {
+    color: $primary;
+    background: transparent;
+}
+
+Select:disabled > SelectCurrent,
+Select:disabled > SelectCurrent Static#label {
+    background: #141c28;
+    border: solid #222d40 !important;
+    color: #55647c;
+}
+
+Select > SelectOverlay {
+    background: #182234;
+    border: solid $primary;
+    color: #e6edf7;
+    padding: 0;
+}
+
+Select > SelectOverlay:focus {
+    background: #182234;
+    background-tint: transparent;
+}
+
+Select > SelectOverlay > .option-list--option {
+    padding: 0 2;
+}
+
+Input,
+Input.-textual-compact {
+    border: solid #2e3c54 !important;
+    background: #0e1522;
+    color: #e6edf7;
+    height: 3;
+    padding: 0 1;
+}
+
+Input:hover {
+    border: solid #4b6085 !important;
+}
+
+Input:focus,
+Input.-textual-compact:focus {
+    border: solid $primary !important;
+    background: #101a29;
+    background-tint: transparent;
+}
+
+Input > .input--placeholder {
+    color: #5c6b85;
+}
+
+Input:disabled,
+Input.-textual-compact:disabled {
+    background: #141c28;
+    border: solid #222d40 !important;
+    color: #55647c;
+}
+
+TextArea {
+    border: solid #2e3c54;
+    background: #0e1522;
+    color: #e6edf7;
+}
+
+TextArea.-textual-compact {
+    border: solid #2e3c54 !important;
+}
+
+TextArea:hover {
+    border: solid #4b6085;
+}
+
+TextArea:focus {
+    border: solid $primary;
+    background: #101a29;
+}
+
+TextArea .text-area--cursor-line {
+    background: #152033;
+}
+
+TextArea .text-area--placeholder {
+    color: #5c6b85;
+}
+
+Checkbox,
+ToggleButton {
+    border: none;
+    background: transparent;
+    padding: 0 1;
+}
+
+Checkbox.-textual-compact,
+ToggleButton.-textual-compact {
+    border: none !important;
+    padding: 0 1;
+}
+
+Checkbox:focus,
+ToggleButton:focus,
+Checkbox.-textual-compact:focus,
+ToggleButton.-textual-compact:focus {
+    border: none !important;
+    background: #1d2b42;
+    background-tint: transparent;
+}
+
+Checkbox:focus > .toggle--label,
+ToggleButton:focus > .toggle--label,
+Checkbox.-textual-compact:focus > .toggle--label {
+    background: #1d2b42;
+    color: #ffffff;
+    text-style: bold;
+}
+
+Checkbox:hover > .toggle--label,
+ToggleButton:hover > .toggle--label {
+    background: #1d2b42;
+    color: $foreground;
+}
+
+Checkbox > .toggle--button,
+ToggleButton > .toggle--button {
+    background: #0e1522;
+    color: #64748b;
+}
+
+Checkbox.-on > .toggle--button,
+ToggleButton.-on > .toggle--button {
+    background: #0e1522;
+    color: $primary;
+    text-style: bold;
+}
+
+/* ------------------------------------------------------------------ */
+/* Data tables, trees, lists, logs                                     */
+/* ------------------------------------------------------------------ */
+
 DataTable {
     background: $surface;
+    color: $foreground;
     scrollbar-size: 1 1;
+}
+
+DataTable:focus {
+    background-tint: transparent;
 }
 
 DataTable > .datatable--header {
     text-style: bold;
-    background: $panel;
+    background: #1a2436;
+    color: #a5b4cf;
 }
 
-/* Modal dialogs: fixed header, 1fr scroll body, fixed button bar */
+DataTable:focus > .datatable--header {
+    background: #1e2b40;
+    color: #e6edf7;
+    background-tint: transparent;
+}
+
+DataTable > .datatable--cursor {
+    background: #1b2940;
+    color: #dbe7ff;
+    text-style: none;
+}
+
+DataTable:focus > .datatable--cursor {
+    background: #253a5a;
+    color: #f8fafc;
+    text-style: bold;
+    background-tint: transparent;
+}
+
+DataTable > .datatable--fixed-cursor,
+DataTable:focus > .datatable--fixed-cursor {
+    background: #1b2940;
+    color: #dbe7ff;
+}
+
+DataTable > .datatable--even-row {
+    background: #152030;
+}
+
+DataTable > .datatable--hover {
+    background: #1d2b42;
+}
+
+DataTable > .datatable--header-hover {
+    background: #24344d;
+    color: #e6edf7;
+}
+
+Tree {
+    background: $surface;
+    color: $foreground;
+}
+
+Tree:focus {
+    background-tint: transparent;
+}
+
+Tree > .tree--guides {
+    color: #2e3c54;
+}
+
+Tree > .tree--guides-hover {
+    color: #475569;
+}
+
+Tree > .tree--guides-selected {
+    color: $primary;
+}
+
+Tree > .tree--cursor {
+    background: #1b2940;
+    color: #dbe7ff;
+    text-style: none;
+}
+
+Tree:focus > .tree--cursor {
+    background: #253a5a;
+    color: #f8fafc;
+    text-style: bold;
+}
+
+Tree > .tree--highlight-line {
+    background: #1d2b42;
+}
+
+OptionList {
+    background: $surface;
+    color: $foreground;
+    border: solid #2e3c54;
+    padding: 0;
+}
+
+OptionList > .option-list--option {
+    padding: 0 1;
+}
+
+OptionList > .option-list--option-highlighted,
+OptionList:focus > .option-list--option-highlighted {
+    background: #253a5a;
+    color: #f8fafc;
+    text-style: bold;
+}
+
+OptionList > .option-list--option-hover {
+    background: #1d2b42;
+}
+
+RichLog {
+    background: $surface;
+    color: $foreground;
+}
+
+RichLog:focus {
+    background-tint: transparent;
+}
+
+/* ------------------------------------------------------------------ */
+/* Tabs (top navigation and inner tabs): no solid focus block          */
+/* ------------------------------------------------------------------ */
+
+Tabs {
+    background: $surface;
+    color: $foreground;
+}
+
+Tabs > #tabs-scroll {
+    background: $surface;
+}
+
+Tab {
+    height: 1;
+    padding: 0 2;
+    color: #8b9bb4;
+    background: $surface;
+    text-style: none;
+}
+
+Tab:hover {
+    color: #e6edf7;
+    background: #1b2536;
+}
+
+Tabs Tab.-active,
+Tabs:focus Tab.-active {
+    color: $primary;
+    background: #182b3a;
+    text-style: bold;
+}
+
+Tabs:focus .underline--bar {
+    background: #2e3c54;
+}
+
+Underline > .underline--bar {
+    color: $primary;
+    background: #223048;
+}
+
+/* ------------------------------------------------------------------ */
+/* Modal dialogs                                                       */
+/* ------------------------------------------------------------------ */
+
 ConfirmModal, ChoiceModal, HelpModal, TextPromptModal, FormModal, KeyValueEditModal {
     align: center middle;
-    background: $background 65%;
+    background: $background 70%;
 }
 
 .modal-dialog {
@@ -143,7 +680,7 @@ ConfirmModal, ChoiceModal, HelpModal, TextPromptModal, FormModal, KeyValueEditMo
     height: auto;
     max-height: 88%;
     background: $surface;
-    border: round $primary;
+    border: solid $primary;
     padding: 1 2;
     layout: vertical;
 }
@@ -174,6 +711,7 @@ ConfirmModal, ChoiceModal, HelpModal, TextPromptModal, FormModal, KeyValueEditMo
     height: auto;
     max-height: 10;
     margin-bottom: 1;
+    color: #cbd5e1;
 }
 
 .modal-buttons {
@@ -186,7 +724,7 @@ ConfirmModal, ChoiceModal, HelpModal, TextPromptModal, FormModal, KeyValueEditMo
 .modal-buttons Button {
     height: 3;
     min-width: 10;
-    margin-left: 2;
+    margin-left: 1;
     margin-top: 0;
     margin-bottom: 0;
 }
@@ -210,7 +748,7 @@ ConfirmModal, ChoiceModal, HelpModal, TextPromptModal, FormModal, KeyValueEditMo
 #choice-list {
     height: auto;
     max-height: 18;
-    border: round $boost;
+    border: solid #2e3c54;
 }
 
 #prompt-input {
@@ -233,6 +771,7 @@ ConfirmModal, ChoiceModal, HelpModal, TextPromptModal, FormModal, KeyValueEditMo
 
 .form-field Label {
     height: 1;
+    color: #cbd5e1;
 }
 
 .form-field Input, .form-field Select {
@@ -265,45 +804,131 @@ ToastRack {
 Toast {
     width: 100%;
     max-height: 5;
+    border: solid #3b4d6b;
+    background: #1b2536;
 }
 
+/* Shared toolbar heights: keep controls aligned at 3 rows */
+#lifecycle-bar {
+    height: 3;
+    align-vertical: middle;
+}
 
-/* Integration polish: consistent bars and boxes */
-#dash-header { height: 2; }
-#lifecycle-bar { height: 1; align-vertical: middle; }
-#lifecycle-bar Button { height: 1; border: none; min-width: 5; margin: 0 1 0 0; }
-#bottom-bar { height: 1; align-vertical: middle; }
-#bottom-bar Button { height: 1; border: none; margin: 0 2 0 0; }
+#lifecycle-bar Button {
+    height: 3;
+    margin: 0 1 0 0;
+}
 
-#model-actions { height: 3; align-vertical: middle; }
-#model-actions Button { height: 3; border: tall $boost; min-width: 8; margin: 0 1 0 0; }
+#bottom-bar {
+    height: 3;
+    align-vertical: middle;
+}
 
-#profile-actions { grid-size: 2 3; grid-rows: 3; grid-gutter: 0 1; height: 9; }
-#profile-actions Button { height: 3; border: tall $boost; margin: 0; padding: 0; min-width: 1; width: 100%; }
+#bottom-bar Button {
+    height: 3;
+    margin: 0 1 0 0;
+}
 
-#compact-bar { align-vertical: middle; }
-#compact-bar Button { height: 3; border: tall $boost; }
-#compact-profile-select { height: 3; border: tall $boost; }
+#model-actions {
+    height: 3;
+    align-vertical: middle;
+}
 
-#req-toolbar { align-vertical: middle; }
-#req-toolbar Select { height: 3; border: tall $boost; }
-#req-toolbar Button { height: 3; border: tall $boost; margin-left: 1; }
+#model-actions Button {
+    height: 3;
+    margin: 0 1 0 0;
+}
 
-#req-detail-bar { height: 3; align-vertical: middle; }
-#req-detail-bar Select { height: 3; border: tall $boost; }
-#req-detail-title { height: 3; content-align: left middle; }
-#request-detail-log { overflow-x: hidden; }
+#profile-actions {
+    grid-size: 2 3;
+    grid-rows: 3 3 3;
+    grid-gutter: 1 1;
+    height: 11;
+}
 
-#models-toolbar { align-vertical: middle; }
-#models-toolbar Select { height: 3; border: tall $boost; }
-#models-toolbar Button { height: 3; border: tall $boost; }
-#models-toolbar #btn-scan { width: 10; min-width: 10; }
-#models-toolbar #btn-reload { width: 11; min-width: 11; }
-#models-toolbar #btn-scan-folder { width: 13; min-width: 13; }
+#profile-actions Button {
+    height: 3;
+    margin: 0;
+    min-width: 1;
+    width: 100%;
+}
 
-#log-toolbar-1 { align-vertical: middle; }
-#log-toolbar-1 Select { height: 3; border: tall $boost; }
-#log-toolbar-2 { height: 1; align-vertical: middle; }
-#log-toolbar-2 Button { height: 1; border: none; margin: 0 0 0 2; min-width: 5; }
-#log-toolbar-2 #log-regex { height: 1; border: none; margin: 0 1 0 0; }
-#log-toolbar-2 #log-status-note { height: 1; }
+#compact-bar {
+    height: 3;
+    align-vertical: middle;
+}
+
+#compact-bar Button {
+    height: 3;
+}
+
+#req-toolbar {
+    height: 3;
+    align-vertical: middle;
+}
+
+#req-toolbar Button {
+    height: 3;
+}
+
+#req-toolbar Input {
+    height: 3;
+}
+
+#req-detail-bar {
+    height: 3;
+    align-vertical: middle;
+}
+
+#req-detail-title {
+    height: 3;
+    content-align: left middle;
+}
+
+#request-detail-log {
+    overflow-x: hidden;
+}
+
+#models-toolbar {
+    height: 3;
+    align-vertical: middle;
+    padding: 0 1;
+}
+
+#models-toolbar Button {
+    margin-left: 1;
+    margin-right: 0;
+}
+
+#models-toolbar #btn-scan {
+    margin-left: 0;
+}
+
+#log-toolbar-1 {
+    height: 3;
+    align-vertical: middle;
+}
+
+#log-toolbar-2 {
+    height: 3;
+    align-vertical: middle;
+}
+
+#log-toolbar-2 Button {
+    height: 3;
+}
+
+#log-toolbar-2 #log-regex {
+    height: 1;
+    margin-top: 1;
+}
+
+#log-toolbar-2 #log-state {
+    height: 1;
+    margin-top: 1;
+}
+
+#log-toolbar-2 #log-status-note {
+    height: 3;
+    content-align: left middle;
+}

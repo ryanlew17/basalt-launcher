@@ -765,7 +765,7 @@ class GpuPlanModal(ModalScreen[dict[str, Any] | None]):
         height: 1fr;
         width: 100%;
         margin-top: 1;
-        border: round $primary 35%;
+        border: solid #26334a;
         padding: 0 1;
     }
     #gpu-plan-result {
@@ -1046,14 +1046,14 @@ class ModelsView(Widget):
     #models-tree {
         width: 2fr;
         height: 1fr;
-        border: round $primary 40%;
+        border: solid #26334a;
         background: $surface;
     }
     #detail-pane {
         width: 3fr;
         height: 1fr;
         margin-left: 1;
-        border: round $secondary 35%;
+        border: solid #26334a;
         background: $surface;
     }
     #model-tabs {
@@ -1125,11 +1125,11 @@ class ModelsView(Widget):
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="models-toolbar"):
-            yield Select(GROUP_OPTIONS, value="family", compact=True, allow_blank=False, id="group-mode")
+            yield Select(GROUP_OPTIONS, value="family", allow_blank=False, id="group-mode")
             yield Input(placeholder="Filter models, alias, path, family", id="model-filter")
-            yield Button("Scan", id="btn-scan", compact=True)
-            yield Button("Reload", id="btn-reload", compact=True)
-            yield Button("Scan dir", id="btn-scan-folder", compact=True)
+            yield Button("Scan", id="btn-scan")
+            yield Button("Reload", id="btn-reload")
+            yield Button("Scan dir", id="btn-scan-folder")
         yield Static("Ready", id="model-action-status", markup=False)
         with Horizontal(id="models-body"):
             tree: Tree[str] = Tree("Models by Family", id="models-tree")

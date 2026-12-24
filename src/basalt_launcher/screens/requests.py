@@ -352,7 +352,7 @@ class RequestDetailModal(ModalScreen[None]):
         width: 94%;
         height: 90%;
         background: $surface;
-        border: round $primary;
+        border: solid $primary;
         padding: 0 1;
         layout: vertical;
     }
@@ -414,7 +414,7 @@ class RequestDetailModal(ModalScreen[None]):
             with VerticalScroll(id="req-modal-scroll"):
                 yield Static(self._plain, id="req-modal-detail-text", markup=False)
             with Horizontal(id="req-modal-bar"):
-                yield Select(DETAIL_VIEWS, value=self._view_mode, allow_blank=False, compact=True, id="req-modal-view")
+                yield Select(DETAIL_VIEWS, value=self._view_mode, allow_blank=False, id="req-modal-view")
                 yield Static("", id="req-modal-fill", markup=False)
                 yield Button("Close", id="req-modal-close", variant="primary")
 
@@ -478,7 +478,7 @@ class RequestsView(Widget):
     #req-left {
         width: 3fr;
         height: 1fr;
-        border: round $primary 35%;
+        border: solid #26334a;
         background: $surface;
         layout: vertical;
     }
@@ -495,7 +495,7 @@ class RequestsView(Widget):
     #req-right {
         width: 2fr;
         height: 1fr;
-        border: round $primary 35%;
+        border: solid #26334a;
         background: $surface;
         layout: vertical;
         margin-left: 1;
@@ -600,14 +600,12 @@ class RequestsView(Widget):
                 [("All", "all"), ("Active", "active"), ("Errors", "errors")],
                 value="all",
                 allow_blank=False,
-                compact=True,
                 id="req-status-filter",
             )
             yield Select(
                 [("All models", "__all__")],
                 value="__all__",
                 allow_blank=False,
-                compact=True,
                 id="req-model-filter",
             )
             yield Input(placeholder="Filter id, path, model (/)", id="req-filter")
@@ -620,7 +618,7 @@ class RequestsView(Widget):
             with Vertical(id="req-right"):
                 with Horizontal(id="req-detail-bar"):
                     yield Static("Detail", id="req-detail-title", markup=False)
-                    yield Select(DETAIL_VIEWS, value="read", allow_blank=False, compact=True, id="detail-view-select")
+                    yield Select(DETAIL_VIEWS, value="read", allow_blank=False, id="detail-view-select")
                 with Container(id="request-detail"):
                     yield RichLog(id="request-detail-log", wrap=True, markup=False, auto_scroll=False)
 
