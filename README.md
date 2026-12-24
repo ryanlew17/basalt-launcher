@@ -54,7 +54,7 @@ Notes:
 
 1. Clone or copy this repository to its own folder (placing it next to your Basalt folder is convenient, but not required):
    ```sh
-   git clone <your-repository-url> basalt-launcher
+   git clone https://github.com/ryanlew17/basalt-launcher.git
    cd basalt-launcher
    ```
 2. Start the launcher:
@@ -240,5 +240,5 @@ Tests that require real `.basalt` model packs skip automatically when those file
 
 ## License
 
-MIT License - the same open-source license as Basalt. See [LICENSE](LICENSE).
+Copyright (c) 2026 ryanlew17. MIT License - the same open-source license as Basalt. See [LICENSE](LICENSE).
 Process supervision and port-verification logic adapts concepts from Basalt's original console controller (MIT).

@@ -5,7 +5,7 @@ description = "Standalone terminal launcher and multi-instance manager for Basal
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 license = "MIT"
-authors = [{ name = "Basalt Launcher Contributors" }]
+authors = [{ name = "ryanlew17" }]
 keywords = ["basalt", "llm", "inference", "tui", "textual", "terminal"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -25,6 +25,10 @@ dependencies = [
 
 [project.scripts]
 basalt-launcher = "basalt_launcher.cli:main"
+
+[project.urls]
+Repository = "https://github.com/ryanlew17/basalt-launcher"
+Issues = "https://github.com/ryanlew17/basalt-launcher/issues"
 
 [dependency-groups]
 dev = [
