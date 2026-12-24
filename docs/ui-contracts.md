@@ -73,10 +73,14 @@ Phase-2 UI section where they disagree.
   `$primary` on modal frames). Never reintroduce `border: round` next to square fills.
 - Controls: Buttons and Selects render at 3 rows with solid borders even if `compact=True` is passed
   (global CSS overrides compact border/padding). Prefer omitting `compact=True` for new 3-row toolbar
-  buttons/selects. Never override `#keybar` height away from 1 or put borders on 3-row header bars.
+  buttons/selects. Never add vertical borders on the 3-row header bar (keep header height 3).
 - Keybar: `app._update_keybar()` renders via `widgets.render_key_hints`, which builds colored key
   chips plus labels on the left and right-aligned global hints on a darker `#0a0e16` strip. Plain
   text keeps `<key> <label>` contiguous (e.g. `"l Load"`) - keep a single space between key and label.
+  `#keybar` is height 2 (`border-top: solid #334155` divider row + 1-row chip row); Dashboard
+  `#bottom-bar` is height 4 with `padding: 0 1 1 1` so buttons never touch the divider. In the 3-row
+  `#header-main`, every single-line child (title, version pill, root path, tok/s, status badge) must be
+  `height: 1; margin-top: 1` so all text aligns on row 1 with the instance Select's label.
 - Prompt Lab Markdown: assistant content is styled by `md_inline.render_markdown_lines` which keeps
   all Markdown characters visible (muted markers, real bold/italic/code styling). Every produced
   `Text` must satisfy `t.plain == source_line`. Keep reasoning dim italic and never parse model text

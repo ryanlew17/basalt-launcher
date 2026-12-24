@@ -889,8 +889,11 @@ Toast.-error > .toast--title {
 }
 
 #bottom-bar {
-    height: 3;
+    height: 4;
     align-vertical: middle;
+    background: $surface;
+    padding: 0 1 1 1;
+    margin-top: 0;
 }
 
 #bottom-bar Button {

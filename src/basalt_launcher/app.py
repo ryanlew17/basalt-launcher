@@ -64,50 +64,58 @@ class BasaltLauncherApp(App):
 
     #app-title {
         width: auto;
-        height: 3;
+        height: 1;
+        margin-top: 1;
         content-align: left middle;
-        padding-right: 1;
+        padding: 0;
     }
 
     #header-version {
         width: auto;
         height: 1;
+        margin-top: 1;
+        margin-left: 1;
+        margin-right: 0;
         color: #9fb0c9;
         background: #1f2d44;
         padding: 0 1;
-        margin-right: 2;
     }
 
     #root-label {
         width: 1fr;
-        height: 3;
+        height: 1;
+        margin-top: 1;
+        margin-left: 2;
+        margin-right: 2;
         content-align: left middle;
         color: #7d8ea8;
         text-overflow: ellipsis;
-        margin-right: 2;
     }
 
     #global-toks {
         width: auto;
-        height: 3;
+        height: 1;
+        margin-top: 1;
+        margin-left: 2;
         content-align: right middle;
         color: $success;
         text-style: bold;
-        padding: 0 1;
-        margin-right: 1;
+        padding: 0;
     }
 
     #global-status-badge {
         height: 1;
         width: auto;
-        margin-left: 1;
-        margin-right: 2;
+        margin-top: 1;
+        margin-left: 2;
+        margin-right: 0;
     }
 
     #global-instance-select {
         width: 26;
         height: 3;
-        margin-left: 0;
+        margin-left: 2;
+        margin-right: 0;
     }
 
     #nav-tabs {
@@ -126,8 +134,9 @@ class BasaltLauncherApp(App):
     }
 
     #keybar {
-        height: 1;
+        height: 2;
         width: 1fr;
+        border-top: solid #334155;
         background: #0a0e16;
         color: $foreground;
         padding: 0 1;
@@ -193,11 +202,11 @@ class BasaltLauncherApp(App):
             yield Static(title, id="app-title", markup=False)
             yield Static("", id="header-version", markup=False)
             yield Static(str(self._root), id="root-label", markup=False)
+            yield Static("", id="global-toks", markup=False)
+            yield StatusBadge("Stopped", "muted", id="global-status-badge")
             sel = Select([("All instances", "__all__")], value="__all__", allow_blank=False, id="global-instance-select")
             sel.tooltip = "Switch active Basalt instance"
             yield sel
-            yield StatusBadge("Stopped", "muted", id="global-status-badge")
-            yield Static("", id="global-toks", markup=False)
         yield Tabs(*(Tab(label, id=nav_id) for _, nav_id, _, label in TAB_DEFINITIONS), id="nav-tabs")
         with ContentSwitcher(initial="view-dashboard", id="main-switcher"):
             yield DashboardView(id="view-dashboard")
@@ -509,7 +518,8 @@ class BasaltLauncherApp(App):
             kb = self.query_one("#keybar", Static)
         except Exception:
             return
-        content_w = max(0, (kb.size.width or self.size.width) - 2)
+        inner_w = kb.size.width
+        content_w = inner_w if inner_w > 0 else max(0, self.size.width - 2)
         kb.update(render_key_hints(hints, right_hints, width=content_w))
 
     def on_resize(self) -> None:
@@ -630,7 +640,7 @@ class BasaltLauncherApp(App):
         elif snap.phase in ("loading", "starting") or snap.mode == "runtime":
             kind = "warn"
         label = snap.status or "Stopped"
-        badge.update_badge(f"{label} :{snap.port}", kind)
+        badge.update_badge(str(label), kind)
         toks.update(f"{snap.tok_s:.1f} tok/s" if isinstance(snap.tok_s, (int, float)) else (f"q:{snap.queued}" if snap.queued else ""))
 
     def _apply_header_error(self, message: str) -> None:

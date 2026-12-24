@@ -229,12 +229,12 @@ class DashboardView(Widget):
     }
     #bottom-bar {
         width: 1fr;
-        height: 3;
+        height: 4;
         layout: horizontal;
         align-vertical: middle;
         background: $surface;
-        padding: 0 1;
-        margin-top: 1;
+        padding: 0 1 1 1;
+        margin-top: 0;
     }
     #bottom-bar Button {
         min-width: 0;
