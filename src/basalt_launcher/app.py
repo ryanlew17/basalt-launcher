@@ -71,6 +71,16 @@ class BasaltLauncherApp(App):
         margin-right: 2;
     }
 
+    #header-main Static {
+        height: 3;
+        content-align: left middle;
+    }
+
+    #header-main StatusBadge {
+        height: 1;
+        content-align: left middle;
+    }
+
     #root-label {
         width: 1fr;
         color: $secondary;
@@ -95,8 +105,9 @@ class BasaltLauncherApp(App):
     }
 
     #nav-tabs {
-        height: 3;
+        height: 2;
         width: 1fr;
+        background: $surface;
     }
 
     #main-switcher {
@@ -151,6 +162,8 @@ class BasaltLauncherApp(App):
         self._quitting = False
         self._switching_tab = False
         self._inst_select_guard_until = 0.0
+        self._focus_timer = None
+        self._focus_attempts = 0
         self.active_view_id = "view-dashboard"
         register_themes(self)
 
@@ -388,7 +401,32 @@ class BasaltLauncherApp(App):
                     pass
         self._update_keybar()
         if move_focus:
-            self.call_after_refresh(self._focus_active_view)
+            self._schedule_view_focus()
+
+    def _schedule_view_focus(self) -> None:
+        if self._focus_timer is not None:
+            try:
+                self._focus_timer.stop()
+            except Exception:
+                pass
+        self._focus_attempts = 0
+        self._focus_timer = self.set_timer(0.05, self._focus_tick)
+
+    def _focus_tick(self) -> None:
+        if self._quitting or not self.is_running:
+            self._focus_timer = None
+            return
+        try:
+            self._focus_attempts += 1
+            self._focus_active_view()
+            view = self.query_one(f"#{self.active_view_id}")
+            inside = self.focused is not None and (self.focused is view or view in self.focused.ancestors_with_self)
+            if not inside and self._focus_attempts < 5:
+                self._focus_timer = self.set_timer(0.06, self._focus_tick)
+            else:
+                self._focus_timer = None
+        except Exception:
+            self._focus_timer = None
 
     def _focus_active_view(self) -> None:
         try:
@@ -575,7 +613,7 @@ class BasaltLauncherApp(App):
                 self.query_one("#header-version", Static).update(version_text)
             self._refresh_instance_select_options()
             self._refresh_all_views()
-            self._focus_active_view()
+            self._schedule_view_focus()
             self._schedule_header_tick()
 
         try:
@@ -742,6 +780,12 @@ class BasaltLauncherApp(App):
 
     def on_shutdown(self) -> None:
         self._quitting = True
+        if self._focus_timer is not None:
+            try:
+                self._focus_timer.stop()
+            except Exception:
+                pass
+            self._focus_timer = None
         try:
             close_fn = getattr(self.supervisor, "close", None)
             if callable(close_fn):

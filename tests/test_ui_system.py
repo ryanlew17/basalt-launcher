@@ -386,3 +386,170 @@ async def test_responsive_mount_and_tabs(patched_env: dict[str, Any], size: tupl
         tc.active = "tab-diagnostics"
         await pilot.pause(0.05)
         assert "system-view" in view.classes
+
+
+def assert_on_screen(widget: Any, screen_height: int, min_width: int = 8) -> None:
+    r = widget.region
+    assert r.width >= min_width, f"{widget.id} width {r.width} < {min_width}"
+    assert r.height >= 1
+    assert r.y >= 0
+    assert r.y + r.height <= screen_height
+
+
+@pytest.mark.parametrize("size", [(140, 38), (120, 30)])
+@async_test
+async def test_diagnostics_geometry_and_sparse_hardware(
+    patched_env: dict[str, Any], size: tuple[int, int]
+) -> None:
+    payload = make_doctor_payload(ok=False)
+    payload.pop("python", None)
+    payload.pop("cuda", None)
+    base_checks = payload["checks"]
+    payload["checks"] = [
+        {"id": f"check_{i}", "status": base_checks[i % 2]["status"], "message": f"message {i}"}
+        for i in range(14)
+    ]
+    patched_env["doctor_payload"] = payload
+    ctx = patched_env["ctx"]
+    view = SystemView()
+    async with HostApp(view, context=ctx).run_test(size=size) as pilot:
+        assert await wait_until(pilot, lambda: view.last_doctor_data is not None)
+        assert await wait_until(pilot, lambda: not view._doctor_running)
+        hw = static_text(view, "#hardware-box")
+        assert "RTX 5090" in hw
+        assert "620.01" in hw
+        assert "unknown at unknown" not in hw
+        assert "cuBLAS: unknown" not in hw
+        assert "Python:" not in hw
+
+        table = view.query_one("#doctor-checks-table", DataTable)
+        assert table.row_count == 14
+        assert table.region.height >= 8
+        assert table.region.y + table.region.height <= pilot.app.size.height
+        for bid in ("#btn-run-doctor", "#btn-run-cfg-check", "#btn-edit-config"):
+            assert_on_screen(view.query_one(bid, Button), pilot.app.size.height)
+
+        tc = view.query_one("#system-tabs", TabbedContent)
+        tc.active = "tab-instances"
+        await pilot.pause(0.15)
+        inst_table = view.query_one("#instances-table", DataTable)
+        assert inst_table.region.height >= 6
+        assert inst_table.row_count >= 1
+        for bid in ("#btn-inst-new", "#btn-inst-start", "#btn-inst-stop", "#btn-inst-use", "#btn-inst-remove", "#btn-root-change"):
+            assert_on_screen(view.query_one(bid, Button), pilot.app.size.height)
+        root_label = view.query_one("#sys-root-label", Static)
+        assert_on_screen(root_label, pilot.app.size.height)
+        inst_table.move_cursor(row=0)
+        await pilot.pause(0.05)
+        view.query_one("#btn-inst-use", Button).press()
+        assert await wait_until(pilot, lambda: len(ctx.instance_switches) >= 1)
+        first_iid = ctx.instance_switches[-1]
+        assert first_iid in [i.instance_id for i in ctx.supervisor.list_instances()]
+
+
+@async_test
+async def test_shortcuts_focus_and_inactive_activation(
+    patched_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = patched_env["ctx"]
+    view = SystemView()
+    view.set_active(False)
+    async with HostApp(view, context=ctx).run_test(size=(140, 38)) as pilot:
+        await pilot.pause(0.25)
+        assert view.last_doctor_data is None
+
+        calls = {"doctor": 0}
+        orig_doctor = view.run_doctor_check
+
+        def counted_doctor() -> None:
+            calls["doctor"] += 1
+            orig_doctor()
+
+        monkeypatch.setattr(view, "run_doctor_check", counted_doctor)
+        assert view.handle_shortcut("d") is True
+        assert calls["doctor"] == 1
+        assert view.handle_shortcut("r") is True
+        assert view.handle_shortcut("z") is False
+        hints = dict(view.key_hints())
+        assert "d" in hints and "r" in hints
+
+        view.set_active(True)
+        assert await wait_until(pilot, lambda: view.last_doctor_data is not None)
+
+        tc = view.query_one("#system-tabs", TabbedContent)
+        view.focus_default()
+        await pilot.pause(0.05)
+        assert pilot.app.focused is view.query_one("#doctor-checks-table", DataTable)
+        tc.active = "tab-config"
+        await pilot.pause(0.05)
+        view.focus_default()
+        await pilot.pause(0.05)
+        assert pilot.app.focused is view.query_one("#config-text-view", TextArea)
+        tc.active = "tab-instances"
+        await pilot.pause(0.05)
+        view.focus_default()
+        await pilot.pause(0.05)
+        assert pilot.app.focused is view.query_one("#instances-table", DataTable)
+
+
+@pytest.mark.parametrize("size", [(140, 38), (120, 30)])
+@async_test
+async def test_config_editor_button_geometry_and_non_overlap(
+    patched_env: dict[str, Any], size: tuple[int, int]
+) -> None:
+    ctx = patched_env["ctx"]
+    cfg: Path = patched_env["cfg"]
+    view = SystemView()
+    async with HostApp(view, context=ctx).run_test(size=size) as pilot:
+        app = pilot.app
+        modal = ConfigEditorModal(root=patched_env["root"], config_path=cfg, client=None, local_only=True)
+        app.push_screen(modal)
+        assert await wait_until(pilot, lambda: "// user comment" in modal.query_one("#editor-text", TextArea).text)
+        assert await wait_until(pilot, lambda: modal._validated_text == modal.query_one("#editor-text", TextArea).text)
+        assert str(cfg.resolve()) in static_text(modal, "#editor-title")
+
+        area = modal.query_one("#editor-text", TextArea)
+        problems = modal.query_one("#editor-problems", Static)
+        assert area.region.height >= 4
+        assert problems.region.y >= area.region.y + area.region.height
+        buttons = [
+            modal.query_one("#btn-editor-validate", Button),
+            modal.query_one("#btn-editor-save", Button),
+            modal.query_one("#btn-editor-cancel", Button),
+        ]
+        for btn in buttons:
+            assert_on_screen(btn, app.size.height)
+            assert btn.region.y >= problems.region.y
+            assert btn.region.y >= area.region.y + area.region.height
+        assert problems.region.y + problems.region.height <= min(b.region.y for b in buttons)
+
+
+@async_test
+async def test_config_editor_opened_from_view_buttons(patched_env: dict[str, Any]) -> None:
+    ctx = patched_env["ctx"]
+    cfg: Path = patched_env["cfg"]
+    view = SystemView()
+    async with HostApp(view, context=ctx).run_test(size=(140, 38)) as pilot:
+        app = pilot.app
+        tc = view.query_one("#system-tabs", TabbedContent)
+        tc.active = "tab-config"
+        await pilot.pause(0.1)
+        view.query_one("#btn-open-cfg-editor", Button).press()
+        assert await wait_until(pilot, lambda: isinstance(app.screen, ConfigEditorModal))
+        local_modal = app.screen
+        assert isinstance(local_modal, ConfigEditorModal)
+        assert local_modal._use_local is True
+        assert local_modal._display_file == str(cfg.resolve())
+        local_modal.action_cancel()
+        assert await wait_until(pilot, lambda: not isinstance(app.screen, ConfigEditorModal))
+
+        assert await wait_until(pilot, lambda: not view.query_one("#btn-edit-server-cfg", Button).disabled)
+        view.query_one("#btn-edit-server-cfg", Button).press()
+        assert await wait_until(pilot, lambda: isinstance(app.screen, ConfigEditorModal))
+        api_modal = app.screen
+        assert isinstance(api_modal, ConfigEditorModal)
+        assert api_modal._use_local is False
+        expected_file = str(ctx.current_client().config_read()["file"])
+        assert await wait_until(pilot, lambda: expected_file in static_text(api_modal, "#editor-title"))
+        api_modal.action_cancel()
+        assert await wait_until(pilot, lambda: not isinstance(app.screen, ConfigEditorModal))

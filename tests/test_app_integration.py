@@ -4,7 +4,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from textual.widgets import Button, ContentSwitcher, DataTable, Select, Static, Tabs
+from textual.widgets import Button, ContentSwitcher, DataTable, Input, Select, Static, Tabs
 
 from basalt_launcher import app as app_module
 from basalt_launcher.app import BasaltLauncherApp
@@ -61,7 +61,8 @@ def test_app_header_layout_and_six_tabs(tmp_path: Path, monkeypatch: pytest.Monk
             keybar = app.query_one("#keybar", Static)
             # Header row above tabs row, switcher below tabs, keybar last; no overlap
             assert header.region.y == 0
-            assert nav.region.y >= header.region.bottom
+            assert nav.region.y == header.region.bottom
+            assert nav.region.height == 2
             assert switcher.region.y >= nav.region.bottom
             assert keybar.region.bottom == app.size.height
             assert switcher.region.bottom <= keybar.region.y
@@ -121,6 +122,15 @@ def test_view_key_routing_and_modal_isolation(tmp_path: Path, monkeypatch: pytes
 
             # Input focus does not trigger letter shortcuts
             mview.handle_shortcut = lambda k: (calls.append(("input-test", k)) or False)  # type: ignore[method-assign]
+            filt = mview.query_one("#model-filter", Input) if mview.query("#model-filter") else None
+            if filt is not None:
+                await pilot.pause(0.2)
+                filt.focus()
+                await pilot.pause(0.1)
+                assert isinstance(app.focused, Input)
+                calls.clear()
+                await pilot.press("l")
+                assert ("input-test", "l") not in calls
 
     asyncio.run(run())
 

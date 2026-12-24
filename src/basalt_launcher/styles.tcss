@@ -266,3 +266,44 @@ Toast {
     width: 100%;
     max-height: 5;
 }
+
+
+/* Integration polish: consistent bars and boxes */
+#dash-header { height: 2; }
+#lifecycle-bar { height: 1; align-vertical: middle; }
+#lifecycle-bar Button { height: 1; border: none; min-width: 5; margin: 0 1 0 0; }
+#bottom-bar { height: 1; align-vertical: middle; }
+#bottom-bar Button { height: 1; border: none; margin: 0 2 0 0; }
+
+#model-actions { height: 3; align-vertical: middle; }
+#model-actions Button { height: 3; border: tall $boost; min-width: 8; margin: 0 1 0 0; }
+
+#profile-actions { grid-size: 2 3; grid-rows: 3; grid-gutter: 0 1; height: 9; }
+#profile-actions Button { height: 3; border: tall $boost; margin: 0; min-width: 1; width: 100%; }
+
+#compact-bar { align-vertical: middle; }
+#compact-bar Button { height: 3; border: tall $boost; }
+#compact-profile-select { height: 3; border: tall $boost; }
+
+#req-toolbar { align-vertical: middle; }
+#req-toolbar Select { height: 3; border: tall $boost; }
+#req-toolbar Button { height: 3; border: tall $boost; margin-left: 1; }
+
+#req-detail-bar { height: 3; align-vertical: middle; }
+#req-detail-bar Select { height: 3; border: tall $boost; }
+#req-detail-title { height: 3; content-align: left middle; }
+#request-detail-log { overflow-x: hidden; }
+
+#models-toolbar { align-vertical: middle; }
+#models-toolbar Select { height: 3; border: tall $boost; }
+#models-toolbar Button { height: 3; border: tall $boost; }
+#models-toolbar #btn-scan { width: 10; min-width: 10; }
+#models-toolbar #btn-reload { width: 11; min-width: 11; }
+#models-toolbar #btn-scan-folder { width: 13; min-width: 13; }
+
+#log-toolbar-1 { align-vertical: middle; }
+#log-toolbar-1 Select { height: 3; border: tall $boost; }
+#log-toolbar-2 { height: 1; align-vertical: middle; }
+#log-toolbar-2 Button { height: 1; border: none; margin: 0 0 0 2; min-width: 5; }
+#log-toolbar-2 #log-regex { height: 1; border: none; margin: 0 1 0 0; }
+#log-toolbar-2 #log-status-note { height: 1; }
