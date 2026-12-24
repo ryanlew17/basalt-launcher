@@ -1,0 +1,216 @@
+Screen {
+    background: $background;
+    color: $foreground;
+}
+
+/* Reusable cards and meters */
+StatCard {
+    height: auto;
+    min-height: 7;
+    border: round $primary 50%;
+    background: $surface;
+    padding: 0 1;
+    margin: 0 1 1 0;
+}
+
+StatCard .stat-title {
+    height: 1;
+    color: $text-muted;
+    text-style: bold;
+}
+
+StatCard .stat-value {
+    height: auto;
+    min-height: 1;
+    color: $foreground;
+    text-style: bold;
+}
+
+StatCard .stat-value.ok { color: $success; }
+StatCard .stat-value.warn { color: $warning; }
+StatCard .stat-value.error { color: $error; }
+StatCard .stat-value.accent { color: $accent; }
+
+StatCard .stat-sub {
+    height: auto;
+    min-height: 1;
+    color: $text-muted;
+}
+
+StatCard Sparkline {
+    height: 2;
+    margin-top: 0;
+}
+
+GpuCard {
+    height: auto;
+    min-height: 7;
+    border: round $secondary 40%;
+    background: $surface;
+    padding: 0 1;
+    margin: 0 1 1 0;
+}
+
+GpuCard .gpu-name {
+    height: 1;
+    text-style: bold;
+    color: $secondary;
+}
+
+GpuCard .gpu-sub {
+    height: auto;
+    color: $text-muted;
+}
+
+MeterBar {
+    height: 3;
+}
+
+MeterBar .meter-head {
+    height: 1;
+    layout: horizontal;
+}
+
+MeterBar .meter-title {
+    width: 1fr;
+    height: 1;
+    color: $text-muted;
+}
+
+MeterBar .meter-text {
+    width: auto;
+    height: 1;
+    color: $foreground;
+}
+
+MeterBar ProgressBar {
+    height: 1;
+    margin: 0;
+}
+
+StatusBadge {
+    width: auto;
+    height: 1;
+    padding: 0 1;
+    background: $boost;
+    color: $foreground;
+}
+
+StatusBadge.badge-ok { background: $success 25%; color: $success; }
+StatusBadge.badge-warn { background: $warning 25%; color: $warning; }
+StatusBadge.badge-error { background: $error 25%; color: $error; }
+StatusBadge.badge-accent { background: $primary 25%; color: $primary; }
+StatusBadge.badge-muted { background: $boost; color: $text-muted; }
+
+.panel {
+    border: round $primary 35%;
+    background: $surface;
+    padding: 0 1;
+}
+
+.panel-title {
+    height: 1;
+    text-style: bold;
+    color: $primary;
+}
+
+DataTable {
+    background: $surface;
+    scrollbar-size: 1 1;
+}
+
+DataTable > .datatable--header {
+    text-style: bold;
+    background: $panel;
+}
+
+Input, Select {
+    margin-bottom: 0;
+}
+
+/* Modals */
+ConfirmModal, ChoiceModal, HelpModal, TextPromptModal, FormModal, KeyValueEditModal {
+    align: center middle;
+    background: $background 60%;
+}
+
+.modal-dialog {
+    width: 70;
+    max-width: 92%;
+    height: auto;
+    max-height: 85%;
+    background: $surface;
+    border: round $primary;
+    padding: 1 2;
+}
+
+.modal-title {
+    text-style: bold;
+    color: $primary;
+    height: auto;
+    margin-bottom: 1;
+}
+
+.modal-message {
+    height: auto;
+    max-height: 12;
+    margin-bottom: 1;
+}
+
+.modal-buttons {
+    height: auto;
+    align-horizontal: right;
+    margin-top: 1;
+}
+
+.modal-buttons Button {
+    margin-left: 2;
+    min-width: 10;
+}
+
+.modal-error {
+    color: $error;
+    height: auto;
+    min-height: 0;
+}
+
+.modal-help {
+    color: $text-muted;
+    height: auto;
+}
+
+#choice-list {
+    height: auto;
+    max-height: 22;
+    border: round $boost;
+}
+
+#help-scroll {
+    height: auto;
+    max-height: 26;
+}
+
+#prompt-input {
+    margin-top: 1;
+}
+
+.form-scroll {
+    height: auto;
+    max-height: 24;
+}
+
+.form-field {
+    height: auto;
+    margin-bottom: 1;
+}
+
+.form-label {
+    height: 1;
+    color: $foreground;
+    text-style: bold;
+}
+
+.form-help {
+    height: auto;
+    color: $text-muted;
+}

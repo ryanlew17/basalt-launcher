@@ -116,3 +116,12 @@ Also provided by main agent before Phase 2:
   and widget updates from threads must go through `self.app.call_from_thread(...)` or Textual messages.
 - Views should refresh/update via `set_interval` timers and handle `on_unmount` cleanly
   (stop timers and set a `threading.Event` so background SSE loops exit promptly on teardown).
+- IMPORTANT Textual gotchas (learned and verified by main agent):
+  * Never assign `self._bindings` (or any framework internal attribute like `_screens`, `_nodes`) on
+    a Widget/Screen to store custom data - Textual uses `self._bindings` as a `BindingsMap` and your
+    list/dict will crash key handling. Use distinctive attribute names (e.g. `self._my_rows`).
+  * For text on `Static`, use `.update(text)` or `.content` (`.renderable` does not exist in Textual 8).
+  * In Pilot tests, `HostApp` sets `animation_level = "none"`. After `app.push_screen(modal, cb)` use
+    `await pilot.pause(0.05)` before querying modal widgets (prefer `app.screen.query_one(...)`,
+    or `pilot.click("#id")` on the modal), and after dismissing a modal use `await pilot.pause(0.05)`
+    before pushing another modal. Avoid single-chained rapid screen pushes without pauses.
