@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from basalt_launcher import config_io, paths
+from basalt_launcher.flags_catalog import normalize_adapter_paths, validate_adapter_spec
 from basalt_launcher.types import EnvironmentProfile, ModelRecipe
 
 if TYPE_CHECKING:
@@ -54,12 +55,32 @@ _MODEL_OPTIONS = frozenset({
     "thinking-max-codeblocks",
     "video-max-tokens",
     "answer-room",
+    "terse",
 })
 
 MODEL_OPTIONS = _MODEL_OPTIONS
 
+ADAPTER_ENTRY_OPTIONS = frozenset({
+    "temperature",
+    "top-p",
+    "top-k",
+    "min-p",
+    "presence-penalty",
+    "frequency-penalty",
+    "repetition-penalty",
+    "penalty-last-n",
+    "seed",
+    "reasoning-effort",
+    "reasoning-budget-tokens",
+    "reasoning-wrap-up",
+    "thinking-loop-tokens",
+    "thinking-max-codeblocks",
+    "answer-room",
+    "fit-max-tokens",
+})
+
 _API_KEY_KEYS = frozenset({"api-key", "api_key", "api-key-file"})
-_MODEL_RESERVED = frozenset({"model", "alias", "api-key", "api_key", "api-key-file"})
+_MODEL_RESERVED = frozenset({"model", "base", "alias", "api-key", "api_key", "api-key-file"})
 _GPU_MODES = frozenset({"peer", "split", "tensor", "pool"})
 
 
@@ -70,7 +91,7 @@ def slugify(text: str) -> str:
 
 
 def _abs_model_path(model: str, base: Path) -> str:
-    p = Path(model)
+    p = Path(os.path.expanduser(model))
     if not p.is_absolute():
         p = base / p
     return os.path.normpath(os.path.abspath(str(p)))
@@ -80,26 +101,22 @@ def build_config(profile: EnvironmentProfile, base_dir: Path | str | None = None
     """Assemble a v2 config dict {"version": 2, "server": {...}, "engine": {...}, "models": [...]}.
 
     - Pure dict output; never mutates profile.
-    - server: profile.server entries filtered to pure server keys (keep host etc. when
-      caller passes unknown keys through untouched so FlagCatalog validation can report them;
-      exclude "model", "alias", api-key-like keys, and the 30 MODEL_OPTIONS keys).
-      Convenience: any MODEL_OPTIONS misplaced in profile.server are moved into
-      engine so emitted configs never get server.<model-option> errors. When the
-      same key also exists in profile.engine, profile.engine wins.
-      Always set server["port"] = int(profile.port).
+    - server: profile.server entries filtered to pure server keys (exclude model/base/adapter/
+      alias, api-key-like keys, and MODEL_OPTIONS keys). Any MODEL_OPTIONS misplaced in
+      profile.server are moved into engine. Always set server["port"] = int(profile.port).
       If profile.lazy is not None set server["lazy"] = profile.lazy; if profile.mock_engine
       set server["mock-engine"] = True.
-    - engine: profile.engine (exclude model/alias and api-key-like keys), plus any
-      MODEL_OPTIONS moved out of profile.server.
-    - models[i]: {"model": abs_normalized_path} (resolved against base_dir or profile.basalt_root
-      or cwd for relative paths), plus "alias" if recipe.alias non-empty (stripped), plus
-      recipe.overrides (excluding model/alias and api-key-like keys).
-      Never inject default overrides not present in recipe.
+    - engine: profile.engine (exclude model/base/adapter/alias and api-key-like keys), plus
+      any MODEL_OPTIONS moved out of profile.server.
+    - models[i]: normal recipes emit {"model": abs_normalized_path, "alias"?, ...overrides};
+      adapter recipes (recipe.base non-empty) emit {"base", "adapter", "alias"?, ...allowed
+      sampling/thinking overrides only}, never "model". Relative adapter file paths resolve
+      against base_dir. Never inject default overrides not present in recipe.
     """
     server = {
         k: v
         for k, v in (profile.server or {}).items()
-        if k not in ("model", "alias") and k not in _API_KEY_KEYS and k not in _MODEL_OPTIONS
+        if k not in ("model", "base", "adapter", "alias") and k not in _API_KEY_KEYS and k not in _MODEL_OPTIONS
     }
     moved_options = {
         k: v for k, v in (profile.server or {}).items() if k in _MODEL_OPTIONS
@@ -113,7 +130,7 @@ def build_config(profile: EnvironmentProfile, base_dir: Path | str | None = None
     engine = {
         k: v
         for k, v in (profile.engine or {}).items()
-        if k not in ("model", "alias") and k not in _API_KEY_KEYS
+        if k not in ("model", "base", "adapter", "alias") and k not in _API_KEY_KEYS
     }
     merged_engine = {**moved_options, **engine}
 
@@ -126,13 +143,23 @@ def build_config(profile: EnvironmentProfile, base_dir: Path | str | None = None
 
     models: list[dict[str, Any]] = []
     for recipe in profile.models or []:
-        entry: dict[str, Any] = {"model": _abs_model_path(recipe.model, base)}
         alias = (recipe.alias or "").strip()
-        if alias:
-            entry["alias"] = alias
-        for k, v in (recipe.overrides or {}).items():
-            if k not in _MODEL_RESERVED:
-                entry[k] = v
+        if recipe.is_adapter:
+            entry: dict[str, Any] = {"base": recipe.base.strip()}
+            if recipe.adapter is not None:
+                entry["adapter"] = normalize_adapter_paths(recipe.adapter, base)
+            if alias:
+                entry["alias"] = alias
+            for k, v in (recipe.overrides or {}).items():
+                if k in ADAPTER_ENTRY_OPTIONS:
+                    entry[k] = v
+        else:
+            entry = {"model": _abs_model_path(recipe.model, base)}
+            if alias:
+                entry["alias"] = alias
+            for k, v in (recipe.overrides or {}).items():
+                if k not in _MODEL_RESERVED:
+                    entry[k] = normalize_adapter_paths(v, base) if k == "adapter" else v
         models.append(entry)
 
     return {
@@ -274,11 +301,25 @@ def validate_profile(
     if not recipes:
         errors.append("models list must not be empty: configure at least one model")
 
+    base_aliases = {
+        (r.alias or "").strip() for r in recipes if not r.is_adapter and (r.alias or "").strip()
+    }
+    base_arch_by_alias = {
+        (r.alias or "").strip(): (r.arch or "")
+        for r in recipes
+        if not r.is_adapter and (r.alias or "").strip()
+    }
     seen_aliases: dict[str, int] = {}
     for i, recipe in enumerate(recipes):
         label = (recipe.alias or "").strip() or f"models[{i}]"
         model_path = str(recipe.model or "").strip()
-        if not model_path:
+        if recipe.is_adapter:
+            if not (recipe.alias or "").strip():
+                errors.append(f"{label}: an adapter entry requires an alias")
+            bname = recipe.base.strip()
+            if bname not in base_aliases:
+                errors.append(f"{label}: base '{bname}' does not match the alias of any non-adapter model entry")
+        elif not model_path:
             errors.append(f"{label}: model path must not be empty")
         eff_name = (recipe.alias or "").strip() or (Path(recipe.model).name if model_path else "")
         if not eff_name:
@@ -309,6 +350,29 @@ def validate_profile(
     for i, recipe in enumerate(recipes):
         label = (recipe.alias or "").strip() or f"models[{i}]"
         ov = recipe.overrides or {}
+        if recipe.is_adapter:
+            base_name = recipe.base.strip()
+            eff_arch = recipe.arch or base_arch_by_alias.get(base_name, "")
+            allowed_ov = {k: v for k, v in ov.items() if k in ADAPTER_ENTRY_OPTIONS}
+            for k in ov:
+                if k not in ADAPTER_ENTRY_OPTIONS:
+                    errors.append(
+                        f"model '{label}': '{k}' is not allowed on an adapter entry "
+                        f"(only sampling/thinking settings; engine settings belong on base '{base_name}')"
+                    )
+            for bad_key in sorted(_API_KEY_KEYS & set(ov)):
+                errors.append(
+                    f"model '{label}': '{bad_key}' is not allowed in config files; use --api-key on CLI"
+                )
+            if recipe.adapter is None:
+                errors.append(f"model '{label}': adapter entry requires an adapter (file path, object, or list)")
+            else:
+                aerr = validate_adapter_spec(recipe.adapter, f"model '{label}'.adapter")
+                if aerr:
+                    errors.append(aerr)
+            for msg in flags.validate_section_values("model", allowed_ov, arch=eff_arch or None):
+                errors.append(_prefixed(f"model '{label}': ", msg))
+            continue
         for msg in flags.validate_section_values("model", ov, arch=recipe.arch or None):
             errors.append(_prefixed(f"model '{label}': ", msg))
         for bad_key in sorted(_API_KEY_KEYS & set(ov)):
@@ -369,7 +433,7 @@ def validate_profile(
                 )
 
     cache_mib = server_cfg.get("model-cache-mib") or any(
-        (r.overrides or {}).get("model-cache-mib") for r in recipes
+        (r.overrides or {}).get("model-cache-mib") for r in recipes if not r.is_adapter
     )
     if cache_mib:
         if is_windows:
@@ -380,12 +444,32 @@ def validate_profile(
             errors.append("model-cache-mib requires at least two configured models")
 
     for i, recipe in enumerate(recipes):
+        if recipe.is_adapter:
+            continue
         label = (recipe.alias or "").strip() or f"models[{i}]"
         ov = recipe.overrides or {}
+        arch = recipe.arch or ""
         kv_disk = ov.get("kv-disk", engine_cfg.get("kv-disk"))
         kv_disk_on = bool(kv_disk)
         kv_res_raw = ov.get("kv-resident", engine_cfg.get("kv-resident") or 0)
+        kv_res_str = kv_res_raw.strip() if isinstance(kv_res_raw, str) else None
+        kv_res_host = kv_res_str in ("host", "auto")
         kv_res = _to_int(kv_res_raw, default=0) or 0
+
+        if arch:
+            if kv_res_str == "host" and arch not in ("mistral5", "museglimmer"):
+                errors.append(
+                    f"model '{label}': kv-resident='host' is only supported on mistral5/museglimmer (arch '{arch}')"
+                )
+            elif kv_res_str == "auto" and arch != "museglimmer":
+                errors.append(
+                    f"model '{label}': kv-resident='auto' is only supported on museglimmer (arch '{arch}')"
+                )
+            elif not kv_res_host and kv_res > 0 and arch in ("mistral5", "museglimmer"):
+                errors.append(
+                    f"model '{label}': numeric kv-resident is refused on {arch}; use 'host' or 'auto' (museglimmer)"
+                )
+
         if not (kv_disk_on or kv_res > 0):
             continue
 
@@ -413,8 +497,9 @@ def validate_profile(
             spec = max(0, _to_int(spec_raw, default=0) or 0)
             minimum = max(20480, spec * 2056)
             if kv_res < minimum:
+                shown = kv_res_raw if kv_res_host else kv_res
                 errors.append(
-                    f"model '{label}': kv-disk requires kv-resident >= {minimum} (got {kv_res})"
+                    f"model '{label}': kv-disk requires numeric kv-resident >= {minimum} (got {shown!r})"
                 )
 
     return list(dict.fromkeys(errors))
@@ -627,11 +712,20 @@ class ProfileStore:
         for e in raw.get("models") or []:
             if not isinstance(e, dict):
                 continue
-            model_str = str(e.get("model") or "")
-            abs_model = _abs_model_path(model_str, cfg_parent)
             alias = str(e.get("alias") or "")
-            overrides = {k: v for k, v in e.items() if k not in ("model", "alias")}
-            models.append(ModelRecipe(model=abs_model, alias=alias, overrides=overrides))
+            if "base" in e:
+                bname = str(e.get("base") or "")
+                ad_val = e.get("adapter")
+                ad_norm = normalize_adapter_paths(ad_val, cfg_parent) if ad_val is not None else None
+                overrides = {k: v for k, v in e.items() if k not in ("model", "base", "adapter", "alias")}
+                models.append(ModelRecipe(model="", base=bname, adapter=ad_norm, alias=alias, overrides=overrides))
+            else:
+                model_str = str(e.get("model") or "")
+                abs_model = _abs_model_path(model_str, cfg_parent) if model_str else ""
+                overrides = {k: v for k, v in e.items() if k not in ("model", "alias")}
+                if "adapter" in overrides and overrides["adapter"] is not None:
+                    overrides["adapter"] = normalize_adapter_paths(overrides["adapter"], cfg_parent)
+                models.append(ModelRecipe(model=abs_model, alias=alias, overrides=overrides))
 
         basalt_root = str(cfg_parent) if (cfg_parent / "bin").is_dir() else str(cfg_parent)
         return EnvironmentProfile(

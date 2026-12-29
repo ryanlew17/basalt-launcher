@@ -24,8 +24,10 @@ def test_server_and_model_option_specs(catalog: FlagCatalog) -> None:
 
     mo = catalog.model_options_specs()
     mo_keys = {s.key for s in mo}
-    assert len(mo) == 30
+    assert len(mo) in (30, 31)
     assert {"max-running", "temperature", "gpu"} <= mo_keys
+    if "terse" in mo_keys:
+        assert catalog.get("terse").value_type == "boolean"  # type: ignore[union-attr]
     for s in mo:
         assert s.in_engine and s.in_model and not s.in_server
 

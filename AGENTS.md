@@ -23,14 +23,14 @@ Python packages (`serve.*` or `tools.*` inside a Basalt release folder).
 | `src/basalt_launcher/paths.py` | Portable runtime paths (`data/` next to project root unless `BASALT_LAUNCHER_DATA_DIR` is set), settings load/save, Basalt root resolution (`resolve_basalt_root`). `LAUNCHER_ROOT` is `Path(__file__).resolve().parents[2]`. |
 | `src/basalt_launcher/api.py` | `BasaltClient` HTTP/SSE wrapper (`httpx`), per-request `timeout=` on read methods, `iter_state_stream`, `iter_log_stream`, action methods raising `ApiError`. |
 | `src/basalt_launcher/process.py` | `InstanceSupervisor` and `ManagedInstance`: instance registry, generated configs, hidden process spawn, PID `create_time` verification, ownership checks, start/stop/restart, attach/discover, startup log tailing, `client_for` (shared) vs `new_client` (private). |
-| `src/basalt_launcher/profiles.py` | `EnvironmentProfile` and `ProfileStore`, layered config building/validation, model-entry placement vs arch rules, import/export, environment config writer. |
+| `src/basalt_launcher/profiles.py` | `EnvironmentProfile` and `ProfileStore`, layered config building/validation, model-entry placement vs arch rules, adapter recipe support (`ADAPTER_ENTRY_OPTIONS` 16-key whitelist, `ModelRecipe.base`/`adapter`), import/export, environment config writer. |
 | `src/basalt_launcher/model_family.py` | `ModelFamilyCatalog` + `.basalt` binary header/`meta` reader (`read_model_meta`) and model file scanning; pure `struct` reads without loading weights. |
-| `src/basalt_launcher/flags_catalog.py` | `FlagCatalog` over Basalt's `data/flags.toml`: scope and `models`/`except` arch applicability. |
+| `src/basalt_launcher/flags_catalog.py` | `FlagCatalog` over Basalt's `data/flags.toml`: `scope`, `doc.where == "entry only"`, `models`/`except` arch applicability, and value validation (`kv-resident` `N\|host\|auto`, `sampling`/`budget`/`answer-room` numeric rules, `validate_adapter_spec` and `normalize_adapter_paths`). |
 | `src/basalt_launcher/planner.py` | Wrapper for `basalt --gpu-plan` dry-run VRAM/RAM fit prechecks and parsing verdicts. |
 | `src/basalt_launcher/config_io.py` | JSONC loader/writer, atomic text writes, `.prev.json` backup on explicit config saves. |
 | `src/basalt_launcher/doctor.py` | Runs `basalt doctor --json` and `config check` and normalizes results for System view. |
 | `src/basalt_launcher/console_logs.py` | Pure log formatting helpers: native console filtering (`srv` lines + engine WARN/ERROR), dedup across dual tail sources, load byte-progress parser. |
-| `src/basalt_launcher/types.py` | Dataclasses (`InstanceInfo`, `RuntimeSnapshot`, `ActionResult`, `ApiError`, etc.) and `clean_error_message` (strips newlines/non-ASCII for ASCII toasts). |
+| `src/basalt_launcher/types.py` | Dataclasses (`ModelRecipe` (optional `base`/`adapter` fields for 0.12.0 adapters), `EnvironmentProfile`, `InstanceInfo`, `RuntimeSnapshot`, `ActionResult`, `ApiError`, etc.) and `clean_error_message` (strips newlines/non-ASCII for ASCII toasts). |
 | `src/basalt_launcher/screens/*.py` | Six management Views (`dashboard.py` `DashboardView`, `models.py` `ModelsView`, `launch.py` `LaunchView`, `requests.py` `RequestsView`, `logs.py` `LogsView`, `system.py` `SystemView`), all `Widget` subclasses inside `ContentSwitcher`. |
 | `src/basalt_launcher/theme.py` | `basalt-dark` `Theme`, color variables, shared hex tokens for programmatic `Text` styles, `load_global_css()` (`styles.tcss`). |
 | `src/basalt_launcher/styles.tcss` | Global App CSS design system (buttons, inputs, selects, tables, trees, tabs, modals, toasts, shared bar heights). |
@@ -151,10 +151,24 @@ source code, comments, docstrings, string literals, test names, docs, `.bat`, `.
   - `supervisor.new_client(...)`, `ManagedInstance.new_client(...)`, `app.new_client(...)`
     return a private client. Close it in `finally`. Use private clients in all background
     worker actions and SSE loops.
-- Config layering: `server` (pure server flags), `engine` (shared `MODEL_OPTIONS` + engine flags
-  that auto-skip unsupported models), `models[i]` (entry overrides filtered by `arch`), CLI
-  (process-level flags only). API keys go on CLI/headers, never into JSON configs. `lazy` and
-  `mock-engine` are written into `server` config because Basalt has no `--no-lazy` switch.
+- Config layering: `server` (pure server flags), `engine` (shared `MODEL_OPTIONS` (31 keys in
+  Basalt 0.12.0 including `terse`; 30 in 0.11) + shared engine flags that auto-skip unsupported
+  models), `models[i]` (entry overrides filtered by `arch`, or adapter entries with `base` +
+  `adapter` + `ADAPTER_ENTRY_OPTIONS`), CLI (process-level flags only). API keys go on CLI/headers,
+  never into JSON configs. `lazy` and `mock-engine` are written into `server` config because Basalt
+  has no `--no-lazy` switch.
+- Adapter rules (Basalt 0.12.0+, see `docs/configuration-and-instances.md` section 2a):
+  - `adapter` and `base` never go in `engine` (`doc.where == "entry only"` on `adapter` in
+    `flags.toml`; `FlagCatalog.engine_specs()` only returns `in_engine=True` specs). `adapter`
+    stays in `entry_specs()` for supported archs and accepts str/dict/list values.
+  - Adapter entries (`recipe.base` non-empty, emitted without `"model"`) allow only `alias`,
+    `base`, `adapter`, and the 16 `ADAPTER_ENTRY_OPTIONS` (not `terse`, `kv`, `gpu`, `max-context`,
+    etc.). `base` must be the `alias` of a non-adapter model entry in the same config.
+  - `validate_profile` reports misplaced `MODEL_OPTIONS` in `profile.server` even though
+    `build_config` moves them into `engine` as an emission safety net (existing convention).
+  - When instance configs are copied into `data/instances/<id>/`, `_normalize_config_paths`
+    resolves relative `model`, `adapter` files, `image-dir`, and `tokenizer` against the source
+    config directory. Profile `basalt_root` overrides instance root only if that directory exists.
 - Always sanitize exception strings with `clean_error_message` before showing them in toasts or
   single-line status labels (Windows error strings can contain localized non-ASCII text and CRLF).
 
@@ -196,6 +210,14 @@ source code, comments, docstrings, string literals, test names, docs, `.bat`, `.
   only calls it when parsed request input has `session_id`.
 - `/v1/models` `kv.default` is the pack default KV, not necessarily active KV. Get active KV from
   entry/profile override, `engine.kv`, or startup log.
+- `/v1/models` adapter rows (Basalt 0.12.0+) carry `parent` (base alias) and share base `status`,
+  `kv`, and `meta` (`AdaptedService` delegates to base). Match adapter config items to live rows by
+  `alias` (never by base model path, which would steal the base row), and target `base_alias` for
+  load/unload/sleep/wake. Removing a base from config is blocked while adapter entries use it.
+- `/metrics` returns HTTP 503 on Basalt 0.12.0 while the server is starting; `refresh()` treats a
+  failed `metrics()` call as empty metrics for that tick, never as a dead server.
+- `_custom_keys` in `FlagCatalog` applies only when `spec.source == "engine"`: upstream `flags.toml`
+  has same-named flags in `[server]` and `[engine]` (e.g. `temperature`) with different types.
 - `metrics["hardware"]["gpus"]` live entries have no GPU `name`; join with
   `metrics["hardware_static"]["gpus"]` by `index`.
 - `metrics["best"]` nests decode rate under `best["decode"]["tok_s"]`.

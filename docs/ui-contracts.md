@@ -136,7 +136,7 @@ Shared widgets and modals:
   - Modal backdrop dimming comes from the modal screen background; keep `ModalScreen.BINDINGS`
     for `escape` and close any child processes on `on_unmount`.
 
-## 7. Real Basalt data shapes (verified on live Basalt 0.11.0 with Qwen4-35B-A3B)
+## 7. Real Basalt data shapes (verified on live Basalt 0.11.0 and 0.12.0 with Qwen4-35B-A3B)
 
 - `RuntimeSnapshot` fields: `mode` (`"stopped"`/`"runtime"`), `status` (`"Running"`, `"Loading"`,
   `"Ready (unloaded)"`, `"Starting"`, `"Stopped"`, `"Paused"`), `phase`, `port_state` (`"Basalt"`, `"Free"`,
@@ -151,6 +151,12 @@ Shared widgets and modals:
   Active KV comes from profile/config entry `kv` override, `engine.kv`, or startup log `kv=int8`), `reasoning`
   (`{"supported_efforts": [...], "default_effort": ...}`), `architecture.input_modalities`, `parked_mib`,
   `running`, `queued`. Do NOT display `kv.default` as if it were the active KV.
+  On Basalt 0.12.0+ adapter entries add `"parent": "<base model id>"` and mirror the base engine's
+  `status`/`kv`/`meta` (before base registers, `startup.py` emits placeholder rows with `parent` too).
+  Models view shows adapter config entries as `<alias> (adapter)` leaves keyed by `adapter:<alias>`
+  (never colliding with the base model's path key), matches their live rows by `alias` (never by base
+  model path), and routes load/unload/sleep/wake to `base_alias`. `/metrics` may return HTTP 503 during
+  server startup on 0.12.0; `ManagedInstance.refresh()` ignores failed metric polls until ready.
 - `metrics["live"]`: `tok_s` (None when idle!), `state` (`"idle"`, `"generating"`, `"reading"`, `"loading"`,
   `"unloaded"`, `"asleep"`), `queued`, `slots` (`{"total","active","queue_depth"}`), `kv`
   (`{"used_tokens","capacity_tokens"}`), `load`, `preempted`.

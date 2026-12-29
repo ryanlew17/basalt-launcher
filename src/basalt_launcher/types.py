@@ -111,30 +111,60 @@ class FlagSpec:
 
 @dataclass
 class ModelRecipe:
-    model: str
+    model: str = ""
     alias: str = ""
     overrides: dict[str, Any] = field(default_factory=dict)
     family_id: str = ""
     arch: str = ""
+    base: str = ""
+    adapter: Any = None
+
+    @property
+    def is_adapter(self) -> bool:
+        return bool(self.base.strip())
 
     def entry_dict(self) -> dict[str, Any]:
-        out: dict[str, Any] = {"model": self.model}
+        if self.is_adapter:
+            out: dict[str, Any] = {"base": self.base.strip()}
+            if self.adapter is not None:
+                out["adapter"] = self.adapter
+        else:
+            out = {"model": self.model}
         if self.alias:
             out["alias"] = self.alias
-        out.update(self.overrides)
+        for k, v in (self.overrides or {}).items():
+            if k not in ("model", "base", "alias"):
+                out[k] = v
         return out
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        d = asdict(self)
+        if not self.base:
+            d.pop("base", None)
+        if self.adapter is None:
+            d.pop("adapter", None)
+        return d
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> ModelRecipe:
+        overrides = dict(data.get("overrides") or {})
+        base = str(data.get("base") or overrides.pop("base", "") or "")
+        adapter = data.get("adapter")
+        if base:
+            if adapter is None:
+                adapter = overrides.pop("adapter", None)
+            else:
+                overrides.pop("adapter", None)
+        else:
+            adapter = None
         return cls(
             model=str(data.get("model", "")),
             alias=str(data.get("alias") or ""),
-            overrides=dict(data.get("overrides") or {}),
+            overrides=overrides,
             family_id=str(data.get("family_id") or ""),
             arch=str(data.get("arch") or ""),
+            base=base,
+            adapter=adapter,
         )
 
 

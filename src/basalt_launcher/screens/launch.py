@@ -34,7 +34,7 @@ from textual.widgets.option_list import Option
 from basalt_launcher import paths
 from basalt_launcher.config_io import save_json_with_backup
 from basalt_launcher.doctor import run_config_check, run_doctor
-from basalt_launcher.flags_catalog import FlagCatalog
+from basalt_launcher.flags_catalog import FlagCatalog, validate_adapter_spec
 from basalt_launcher.modals import (
     ChoiceModal,
     ConfirmModal,
@@ -44,6 +44,7 @@ from basalt_launcher.modals import (
     TextPromptModal,
 )
 from basalt_launcher.profiles import (
+    ADAPTER_ENTRY_OPTIONS,
     build_config,
     build_launch_command,
     slugify,
@@ -983,7 +984,11 @@ class LaunchView(Widget):
         models = list(prof.models) if prof is not None else []
         self._recipe_index = min(max(0, self._recipe_index), max(0, len(models) - 1))
         options = [
-            (f"{m.alias or Path(m.model).name} [{m.arch or m.family_id or '?'}]", str(i))
+            (
+                f"{m.alias or (Path(m.model).name if m.model else m.base)} "
+                f"[{('adapter of ' + m.base.strip()) if m.is_adapter else (m.arch or m.family_id or '?')}]",
+                str(i),
+            )
             for i, m in enumerate(models)
         ]
         self._loading_recipe_select = True
@@ -1014,22 +1019,39 @@ class LaunchView(Widget):
             if prof is None or recipe is None:
                 return
             flags = self._flag_catalog()
-            specs: dict[str, FlagSpec] = {
-                s.key: s
-                for s in flags.entry_specs(arch=recipe.arch or None, include_unapplicable=False)
-            }
-            for k in (recipe.overrides or {}):
-                if k in ("model", "alias"):
-                    continue
-                if k not in specs:
-                    specs[k] = flags.get(k) or FlagSpec(key=k, help_text="Custom entry override")
-            ov_keys = {k for k in (recipe.overrides or {}) if k not in ("model", "alias")}
-            keys = sorted(specs, key=lambda k: (0 if k in ov_keys else 1, k))
+            specs: dict[str, FlagSpec] = {}
+            if recipe.is_adapter:
+                for k in sorted(ADAPTER_ENTRY_OPTIONS):
+                    s = flags.get(k)
+                    specs[k] = s if s is not None else FlagSpec(key=k, in_model=True, value_type="string", help_text="Sampling/thinking override on this adapter entry")
+                for k in (recipe.overrides or {}):
+                    if k not in specs:
+                        specs[k] = FlagSpec(key=k, in_model=True, help_text="Not an adapter setting: select to clear")
+                specs["base"] = FlagSpec(key="base", in_model=True, help_text="Alias of the base model entry this adapter runs on")
+                specs["adapter"] = FlagSpec(key="adapter", in_model=True, help_text="Adapter file path, JSON object, or JSON list of them")
+                ov_keys = set(recipe.overrides or {})
+                keys = sorted(specs, key=lambda k: (0 if k in ("base", "adapter") else (1 if k in ov_keys else 2), k))
+            else:
+                specs = {
+                    s.key: s
+                    for s in flags.entry_specs(arch=recipe.arch or None, include_unapplicable=False)
+                }
+                for k in (recipe.overrides or {}):
+                    if k in ("model", "alias", "base"):
+                        continue
+                    if k not in specs:
+                        specs[k] = flags.get(k) or FlagSpec(key=k, help_text="Custom entry override")
+                ov_keys = {k for k in (recipe.overrides or {}) if k not in ("model", "alias")}
+                keys = sorted(specs, key=lambda k: (0 if k in ov_keys else 1, k))
             for k in keys:
                 spec = specs[k]
                 if needle and needle not in k.lower() and needle not in (spec.help_text or "").lower():
                     continue
-                if k in ov_keys:
+                if recipe.is_adapter and k == "base":
+                    val_text = recipe.base or "(unset)"
+                elif recipe.is_adapter and k == "adapter":
+                    val_text = _fmt_value(recipe.adapter) if recipe.adapter is not None else "(unset)"
+                elif k in ov_keys:
                     val_text = _fmt_value(recipe.overrides[k])
                 elif k in (prof.engine or {}):
                     val_text = f"{_fmt_value(prof.engine[k])} (shared)"
@@ -1163,6 +1185,20 @@ class LaunchView(Widget):
         recipe = self._current_recipe()
         if prof is None or recipe is None:
             return
+        if recipe.is_adapter and key in ("base", "adapter"):
+            current: Any = recipe.base if key == "base" else recipe.adapter
+            if key == "adapter" and isinstance(current, (dict, list)):
+                current = json.dumps(current, ensure_ascii=True)
+            help_text = (
+                "Alias of the base model entry this adapter runs on"
+                if key == "base"
+                else 'Adapter file path, JSON object ({"file": ..., "scale": ...}), or JSON list'
+            )
+            self._push_modal(
+                KeyValueEditModal(key, value=current, value_type="string", help_text=help_text),
+                lambda result: self._apply_recipe_result(key, result),
+            )
+            return
         flags = self._flag_catalog()
         spec = flags.get(key) or FlagSpec(key=key, value_type="string")
         current = recipe.overrides.get(key, (prof.engine or {}).get(key))
@@ -1190,11 +1226,48 @@ class LaunchView(Widget):
         if recipe is None or result is None:
             return False
         flags = self._flag_catalog()
+        if recipe.is_adapter and key == "base":
+            recipe.base = "" if result == KeyValueEditModal.CLEAR else str(result).strip()
+            self._after_edit(rebuild_params=False, rebuild_recipe=True)
+            return True
+        spec_adapter = flags.get("adapter")
+        is_adapter_key = key == "adapter" and (recipe.is_adapter or key in (recipe.overrides or {}) or bool(spec_adapter and spec_adapter.in_model))
+        if is_adapter_key:
+            if result == KeyValueEditModal.CLEAR or (isinstance(result, str) and not result.strip()):
+                if recipe.is_adapter:
+                    recipe.adapter = None
+                else:
+                    recipe.overrides.pop("adapter", None)
+            else:
+                parsed = result
+                if isinstance(result, str):
+                    s = result.strip()
+                    if s.startswith("{") or s.startswith("["):
+                        try:
+                            parsed = json.loads(s)
+                        except ValueError as exc:
+                            self._notify(f"Invalid adapter JSON: {clean_error_message(exc)}")
+                            return False
+                    else:
+                        parsed = s
+                aerr = validate_adapter_spec(parsed, "adapter")
+                if aerr:
+                    self._notify(aerr)
+                    return False
+                if recipe.is_adapter:
+                    recipe.adapter = parsed
+                else:
+                    recipe.overrides["adapter"] = parsed
+            self._after_edit(rebuild_params=False, rebuild_recipe=True)
+            return True
         if result == KeyValueEditModal.CLEAR:
             recipe.overrides.pop(key, None)
         else:
+            if recipe.is_adapter and key not in ADAPTER_ENTRY_OPTIONS:
+                self._notify(f"{key}: only sampling/thinking settings or base/adapter can be set on an adapter recipe")
+                return False
             err = flags.validate_value(key, result)
-            if err is None and (key in ("model", "alias") or not flags.supports_arch(key, recipe.arch or None)):
+            if err is None and (key in ("model", "alias", "base") or not flags.supports_arch(key, recipe.arch or None)):
                 err = f"{key}: not supported for architecture {recipe.arch or 'unknown'}"
             if err:
                 self._notify(err)
@@ -1258,7 +1331,15 @@ class LaunchView(Widget):
         prof = self._working_profile
         if prof is None:
             return
-        if not recipe.model.strip():
+        if recipe.is_adapter:
+            if not recipe.alias.strip():
+                self._notify("Adapter recipe needs an alias.")
+                return
+            aerr = validate_adapter_spec(recipe.adapter, "adapter") if recipe.adapter is not None else "adapter: adapter spec is required"
+            if aerr:
+                self._notify(aerr)
+                return
+        elif not recipe.model.strip():
             self._notify("Model path must not be empty.")
             return
         prof.models.append(recipe)
@@ -1274,11 +1355,23 @@ class LaunchView(Widget):
         if len(prof.models) <= 1:
             self._notify("Basalt needs at least one model; cannot remove the last recipe.")
             return
-        label = recipe.alias or Path(recipe.model).name
+        if not recipe.is_adapter and (recipe.alias or "").strip():
+            aname = recipe.alias.strip()
+            dependents = [r.alias or f"models[{i}]" for i, r in enumerate(prof.models) if r.is_adapter and r.base.strip() == aname]
+            if dependents:
+                self._notify(f"Remove adapter recipes based on '{aname}' first: {', '.join(dependents[:4])}")
+                return
+        label = recipe.alias or (Path(recipe.model).name if recipe.model else recipe.base)
         index = self._recipe_index
 
         def cb(ok: bool) -> None:
             if ok and self._working_profile is not None and len(self._working_profile.models) > 1:
+                cur_rec = self._working_profile.models[index] if 0 <= index < len(self._working_profile.models) else None
+                if cur_rec is not None and not cur_rec.is_adapter and (cur_rec.alias or "").strip():
+                    aname = cur_rec.alias.strip()
+                    if any(r.is_adapter and r.base.strip() == aname for r in self._working_profile.models):
+                        self._notify(f"Remove adapter recipes based on '{aname}' first.")
+                        return
                 self._working_profile.models.pop(min(index, len(self._working_profile.models) - 1))
                 self._recipe_index = min(index, len(self._working_profile.models) - 1)
                 self._refresh_recipe_select()

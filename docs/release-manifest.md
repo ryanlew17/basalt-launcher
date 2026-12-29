@@ -69,12 +69,12 @@ folder once (optional, since `uv run` also syncs on first run), then double-clic
 ```json
 {
   "schema": 1,
-  "version": "0.11.0",
-  "tag": "v0.11.0",
+  "version": "0.12.0",
+  "tag": "v0.12.0",
   "commit": "<40 hex digits>",
   "assets": [
     {
-      "name": "basalt-launcher-v0.11.0-linux-arm64.tar.gz",
+      "name": "basalt-launcher-v0.12.0-linux-arm64.tar.gz",
       "platform": "linux-arm64",
       "size": 12345,
       "sha256": "<64 hex digits>"
@@ -106,9 +106,9 @@ Two independent integrity checks are available on every release:
 
 ```sh
 # Compare manifest entries against GitHub's uploaded asset digests:
-gh api repos/ryanlew17/basalt-launcher/releases/tags/v0.11.0 --jq '.assets[] | {name, digest}'
+gh api repos/ryanlew17/basalt-launcher/releases/tags/v0.12.0 --jq '.assets[] | {name, digest}'
 # And locally check archive hashes:
-sha256sum basalt-launcher-v0.11.0-linux-x64.tar.gz   # Windows PowerShell: Get-FileHash <file> -Algorithm SHA256
+sha256sum basalt-launcher-v0.12.0-linux-x64.tar.gz   # Windows PowerShell: Get-FileHash <file> -Algorithm SHA256
 ```
 
 ## 4. Repeatable release runbook

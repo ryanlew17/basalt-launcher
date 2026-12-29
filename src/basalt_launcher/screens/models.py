@@ -21,6 +21,7 @@ from textual.widget import Widget
 from basalt_launcher import paths
 from basalt_launcher.config_io import load_jsonc, save_json_with_backup
 from basalt_launcher.doctor import run_config_check
+from basalt_launcher.flags_catalog import validate_adapter_spec
 from basalt_launcher.modals import ConfirmModal, ChoiceModal, FormField, FormModal, TextPromptModal
 from basalt_launcher.planner import run_gpu_plan
 from basalt_launcher.profiles import build_config
@@ -1216,6 +1217,7 @@ class ModelsView(Widget):
             "a": self.open_add_model,
             "g": self.open_gpu_plan,
             "m": self.open_model_actions,
+            "n": self.open_add_adapter,
             "x": self.open_remove,
             "r": lambda: self.refresh_data(force=True),
             "c": self.open_config_check,
@@ -1432,7 +1434,51 @@ class ModelsView(Widget):
                     except Exception:
                         return None
 
+                model_entries_by_alias: dict[str, dict[str, Any]] = {}
+                for e in entries:
+                    if isinstance(e, dict) and "base" not in e and e.get("alias"):
+                        model_entries_by_alias.setdefault(str(e.get("alias")), e)
+
                 for idx, entry in enumerate(entries):
+                    if "base" in entry:
+                        base_alias = str(entry.get("base") or "")
+                        b_entry = model_entries_by_alias.get(base_alias) or {}
+                        b_raw_m = str(b_entry.get("model") or "")
+                        if b_raw_m:
+                            bmp = Path(b_raw_m)
+                            model = str(bmp if bmp.is_absolute() else (cfg_path.parent / bmp))
+                        else:
+                            model = ""
+                        alias = str(entry.get("alias") or f"adapter-{idx}")
+                        meta = meta_for(model) if model else None
+                        fid = str(getattr(meta, "family_id", "") or "") or (
+                            _guess_family_id(Path(model).name, families) if model else ""
+                        )
+                        arch = str(getattr(meta, "arch", "") or "")
+                        li = match_live(alias, "")
+                        row = live_rows[li] if li is not None else {}
+                        items.append(
+                            self._make_item(
+                                key=f"adapter:{alias}",
+                                model=model,
+                                alias=alias,
+                                in_config=True,
+                                config_index=idx,
+                                entry=entry,
+                                meta=meta,
+                                family_id=fid,
+                                arch=arch,
+                                row=row,
+                                live_found=li is not None,
+                                server_stopped=server_stopped,
+                                live_ok=live_ok,
+                                fmap=fmap,
+                                is_adapter=True,
+                                base_alias=base_alias,
+                                adapter_spec=entry.get("adapter"),
+                            )
+                        )
+                        continue
                     raw_m = str(entry.get("model") or "")
                     mp = Path(raw_m)
                     model = str(mp if mp.is_absolute() else (cfg_path.parent / mp))
@@ -1498,8 +1544,9 @@ class ModelsView(Widget):
                     if li in used_live:
                         continue
                     alias = str(row.get("id") or row.get("alias") or f"live-{li}")
-                    model = str(row.get("path") or row.get("model") or "")
-                    mkey = _norm_key_path(model) if model else f"live:{alias}"
+                    is_live_adapter = bool(row.get("parent"))
+                    model = "" if is_live_adapter else str(row.get("path") or row.get("model") or "")
+                    mkey = f"live:{alias}" if (is_live_adapter or not model) else _norm_key_path(model)
                     if any(it["key"] == mkey for it in items):
                         continue
                     items.append(
@@ -1518,6 +1565,8 @@ class ModelsView(Widget):
                             server_stopped=server_stopped,
                             live_ok=live_ok,
                             fmap=fmap,
+                            is_adapter=is_live_adapter,
+                            base_alias=str(row.get("parent") or ""),
                         )
                     )
 
@@ -1549,6 +1598,9 @@ class ModelsView(Widget):
         server_stopped: bool,
         live_ok: bool,
         fmap: dict[str, Any] | None = None,
+        is_adapter: bool = False,
+        base_alias: str = "",
+        adapter_spec: Any = None,
     ) -> dict[str, Any]:
         fam = (fmap or {}).get(family_id)
         if fam is None:
@@ -1585,7 +1637,14 @@ class ModelsView(Widget):
             "in_config": in_config,
             "config_index": config_index,
             "entry": dict(entry),
-            "overrides": {k: v for k, v in entry.items() if k not in ("model", "alias")},
+            "overrides": (
+                {k: v for k, v in entry.items() if k not in ("model", "base", "alias", "adapter")}
+                if is_adapter
+                else {k: v for k, v in entry.items() if k not in ("model", "alias")}
+            ),
+            "is_adapter": bool(is_adapter),
+            "base_alias": base_alias,
+            "adapter_spec": adapter_spec,
             "meta": meta,
             "family_id": family_id,
             "family_name": fam_name,
@@ -1650,6 +1709,9 @@ class ModelsView(Widget):
         if not self._action_busy:
             n_cfg = sum(1 for it in self._items if it["in_config"])
             text = f"{len(self._items)} models ({n_cfg} in config)"
+            n_ad = sum(1 for it in self._items if it.get("is_adapter") and it["in_config"])
+            if n_ad:
+                text += f" | {n_ad} adapter(s)"
             if cfg_err:
                 text += f" | config error: {cfg_err}"
             elif not live_ok:
@@ -1670,7 +1732,7 @@ class ModelsView(Widget):
         if not q:
             return True
         hay = " ".join(
-            str(it.get(k) or "") for k in ("alias", "model", "family_id", "family_name", "gpu", "state_label")
+            str(it.get(k) or "") for k in ("alias", "model", "base_alias", "family_id", "family_name", "gpu", "state_label")
         ).lower()
         return q in hay
 
@@ -1694,7 +1756,7 @@ class ModelsView(Widget):
             nodes_by_key: dict[str, Any] = {}
 
             def add_leaf(parent: Any, it: dict[str, Any]) -> None:
-                label = str(it["alias"])
+                label = f"{it['alias']} (adapter)" if it.get("is_adapter") else str(it["alias"])
                 node = parent.add_leaf(label, data=it["key"])
                 nodes_by_key[it["key"]] = node
 
@@ -1819,6 +1881,10 @@ class ModelsView(Widget):
             return False
         nt = _norm_key_path(t)
         for it in self._items:
+            if it.get("is_adapter"):
+                if t in (it["key"], it["alias"]):
+                    return self._focus_item(it["key"])
+                continue
             if t in (it["key"], it["alias"], it["model"]):
                 return self._focus_item(it["key"])
             if nt and it["model"] and _norm_key_path(it["model"]) == nt:
@@ -1916,6 +1982,13 @@ class ModelsView(Widget):
 
         lines: list[tuple[str, str, str]] = []
         lines.append(("Alias", str(it["alias"]), C_ACCENT))
+        if it.get("is_adapter"):
+            lines.append(("Entry type", "Adapter entry (shares base engine)", C_ACCENT))
+            lines.append(("Base model alias", str(it.get("base_alias") or "-"), C_VALUE))
+            ad_s = json.dumps(it.get("adapter_spec"), ensure_ascii=True)
+            if len(ad_s) > 56:
+                ad_s = ad_s[:26] + "..." + ad_s[-26:]
+            lines.append(("Adapter spec", ad_s, C_VALUE))
         lines.append(("In config", "yes" if it["in_config"] else "no (discovered on disk)", C_VALUE if it["in_config"] else C_WARN))
         fam_label = fid or "-"
         fam_extra = f" - {fam_name}" if fam_name and fam_name != fid else ""
@@ -1933,8 +2006,20 @@ class ModelsView(Widget):
             err_s = err_val if isinstance(err_val, str) else json.dumps(err_val, ensure_ascii=True)
             lines.append(("Failure reason", str(err_s), C_ERR))
         lines.append(("Context length", str(ctx_len), C_VALUE))
-        lines.append(("Pack default KV", pack_kv, C_VALUE))
-        lines.append(("Configured KV override", cfg_kv_s, C_VALUE))
+        if it.get("is_adapter"):
+            b_it = next(
+                (x for x in self._items if not x.get("is_adapter") and str(x.get("alias") or "") == str(it.get("base_alias") or "")),
+                None,
+            )
+            b_entry = b_it.get("entry") if b_it and isinstance(b_it.get("entry"), dict) else {}
+            b_kv = b_entry.get("kv")
+            b_live_kv = (b_it.get("live") or {}).get("kv") if b_it and isinstance(b_it.get("live"), dict) else {}
+            b_pack_kv = b_live_kv.get("default") if isinstance(b_live_kv, dict) else None
+            kv_from_base = str(b_kv or b_pack_kv or "-") + (" (from base)" if b_kv else " (pack default)")
+            lines.append(("KV (from base)", kv_from_base, C_VALUE))
+        else:
+            lines.append(("Pack default KV", pack_kv, C_VALUE))
+            lines.append(("Configured KV override", cfg_kv_s, C_VALUE))
         if supported_kv:
             lines.append(("Supported KV formats", ", ".join(str(k) for k in supported_kv), C_MUTED))
         reas_s = f"{efforts_s}" + (f" (default: {def_effort})" if def_effort else "")
@@ -1944,7 +2029,9 @@ class ModelsView(Widget):
         run_c = live.get("running") if isinstance(live.get("running"), int) else 0
         que_c = live.get("queued") if isinstance(live.get("queued"), int) else 0
         lines.append(("Running / queued", f"{run_c} / {que_c}", C_VALUE))
-        if it["state"] == "asleep":
+        if it.get("is_adapter"):
+            hint = f"Adapter shares base engine (actions target {it.get('base_alias')}) | e edit | n new adapter | m menu"
+        elif it["state"] == "asleep":
             hint = "Model is asleep: press w (or Wake in m menu) to wake, u to unload."
         else:
             hint = "Keys: l load | u unload | m menu"
@@ -2052,7 +2139,7 @@ class ModelsView(Widget):
             self._notify("Another model action is in progress")
             return
         self._action_busy = True
-        alias = str(it["alias"])
+        alias = self._engine_target_alias(it)
         self._set_status_text("Starting server...")
         iid, _info, _inst = self._instance_info_and_obj()
 
@@ -2116,12 +2203,19 @@ class ModelsView(Widget):
             return
         self._launch_client_action("wake", it)
 
+    @staticmethod
+    def _engine_target_alias(it: dict[str, Any]) -> str:
+        if it.get("is_adapter") and it.get("base_alias"):
+            return str(it["base_alias"])
+        return str(it["alias"])
+
     def _launch_client_action(self, action: str, it: dict[str, Any]) -> None:
         self._action_busy = True
-        alias = str(it["alias"])
+        alias = self._engine_target_alias(it)
         iid, _info, _inst = self._instance_info_and_obj()
         verb = {"load": "Loading", "unload": "Unloading", "sleep": "Sleeping", "wake": "Waking"}[action]
-        self._set_status_text(f"{verb} {alias}...")
+        note = f" (base of adapter {it['alias']})" if it.get("is_adapter") and alias != str(it["alias"]) else ""
+        self._set_status_text(f"{verb} {alias}{note}...")
 
         def _work() -> None:
             ok, msg, rows = self._run_client_call(action, alias, iid)
@@ -2262,12 +2356,13 @@ class ModelsView(Widget):
             return
         alias = str(it["alias"])
         opts: list[tuple[str, str]] = [
-            ("load", f"Load {alias}"),
-            ("unload", f"Unload {alias}"),
-            ("sleep", f"Sleep {alias}"),
-            ("wake", f"Wake {alias}"),
+            ("load", f"Load {alias}" + (" (base engine)" if it.get("is_adapter") else "")),
+            ("unload", f"Unload {alias}" + (" (base engine)" if it.get("is_adapter") else "")),
+            ("sleep", f"Sleep {alias}" + (" (base engine)" if it.get("is_adapter") else "")),
+            ("wake", f"Wake {alias}" + (" (base engine)" if it.get("is_adapter") else "")),
             ("plan", "GPU Plan (dry run)"),
             ("edit", "Edit entry..." if it["in_config"] else "Add to config..."),
+            ("add_adapter", "Add adapter entry..."),
         ]
         if it["in_config"]:
             opts.append(("remove", "Remove from config..."))
@@ -2288,6 +2383,7 @@ class ModelsView(Widget):
                 "wake": self.open_wake,
                 "plan": self.open_gpu_plan,
                 "edit": self.open_edit_entry if (cur is None or cur["in_config"]) else self.open_add_model,
+                "add_adapter": self.open_add_adapter,
                 "remove": self.open_remove,
             }
             fn = dispatch.get(str(choice))
@@ -2315,6 +2411,16 @@ class ModelsView(Widget):
         return str(p if p.is_absolute() else (cfg_path.parent / p))
 
     def _find_fresh_entry_index(self, models_list: list[Any], entry: dict[str, Any], model_path: str, cfg_path: Path, fallback_idx: int | None) -> int | None:
+        if "base" in entry:
+            old_alias = str(entry.get("alias") or "")
+            for i, e in enumerate(models_list):
+                if isinstance(e, dict) and "base" in e and old_alias and str(e.get("alias") or "") == old_alias:
+                    return i
+            if fallback_idx is not None and 0 <= fallback_idx < len(models_list):
+                cand = models_list[fallback_idx]
+                if isinstance(cand, dict) and "base" in cand:
+                    return fallback_idx
+            return None
         target_np = _norm_key_path(model_path)
         if target_np:
             for i, e in enumerate(models_list):
@@ -2471,6 +2577,12 @@ class ModelsView(Widget):
         if it is None:
             self._notify("Select a model first")
             return
+        if it.get("is_adapter"):
+            if not it["in_config"]:
+                self._notify("This adapter entry is not in the selected config file")
+                return
+            self.open_edit_adapter(it)
+            return
         in_cfg = bool(it["in_config"])
         entry = dict(it.get("entry") or {})
         base_ov = {k: v for k, v in entry.items() if k not in ("model", "alias")}
@@ -2623,6 +2735,245 @@ class ModelsView(Widget):
             port = getattr(info, "port", None) if info is not None else None
             srv["port"] = int(port) if isinstance(port, int) and port > 0 else 8080
 
+    # ---------------------------------------------------------- adapter entries
+
+    @staticmethod
+    def _parse_adapter_input(raw: Any) -> tuple[Any, str | None]:
+        if isinstance(raw, (dict, list)):
+            err = validate_adapter_spec(raw, "adapter")
+            return (raw, None) if err is None else (None, err)
+        s = str(raw or "").strip()
+        if not s:
+            return None, "Adapter spec is required (file path, JSON object, or JSON list)."
+        if s.startswith("{") or s.startswith("["):
+            try:
+                parsed = json.loads(s)
+            except ValueError as exc:
+                return None, f"Invalid JSON in adapter spec: {exc}"
+            err = validate_adapter_spec(parsed, "adapter")
+            return (parsed, None) if err is None else (None, err)
+        err = validate_adapter_spec(s, "adapter")
+        return (s, None) if err is None else (None, err)
+
+    def open_add_adapter(self) -> FormModal | None:
+        return self._open_adapter_form(None)
+
+    def open_edit_adapter(self, it: dict[str, Any] | None = None) -> FormModal | None:
+        if it is None:
+            it = self._selected_item()
+            if it is None or not it.get("is_adapter"):
+                self._notify("Select an adapter entry first")
+                return None
+        return self._open_adapter_form(it)
+
+    def _base_aliases_in_items(self, exclude_item: dict[str, Any] | None = None) -> list[str]:
+        opts: list[str] = []
+        for x in self._items:
+            if x["in_config"] and not x.get("is_adapter") and x.get("alias"):
+                a = str(x["alias"])
+                if exclude_item is not None and x["key"] == exclude_item["key"]:
+                    continue
+                if a not in opts:
+                    opts.append(a)
+        return opts
+
+    def _open_adapter_form(self, it: dict[str, Any] | None = None) -> FormModal | None:
+        base_opts = self._base_aliases_in_items()
+        if not base_opts:
+            self._notify("Config needs at least one base model entry before adding an adapter")
+            return None
+        entry = dict(it.get("entry") or {}) if it is not None else {}
+        ikey = str(it["key"]) if it is not None else None
+        cfg_index = it.get("config_index") if it is not None else None
+        model_path = str(it.get("model") or "") if it is not None else ""
+
+        base_opts_for_select = list(base_opts)
+        init_base = str(entry.get("base") or (it.get("base_alias") if it is not None else "") or base_opts[0])
+        if init_base and init_base not in base_opts_for_select:
+            base_opts_for_select.append(init_base)
+
+        ad_spec = entry.get("adapter")
+        init_adapter = (
+            ad_spec
+            if isinstance(ad_spec, str)
+            else (json.dumps(ad_spec, ensure_ascii=True) if ad_spec is not None else "")
+        )
+        ov_init = {k: v for k, v in entry.items() if k not in ("model", "base", "alias", "adapter")}
+        fields = [
+            FormField("alias", "Adapter alias (request model name)", value=entry.get("alias") or "", kind="text", placeholder="qwen4-steered"),
+            FormField("base", "Base model alias", value=init_base, kind="select", options=[(b, b) for b in base_opts_for_select]),
+            FormField(
+                "adapter",
+                "Adapter spec (file, JSON object, or JSON list)",
+                value=init_adapter,
+                kind="text",
+                placeholder='file.gguf or {"file": "v.gguf", "mode": "project"}',
+            ),
+            FormField("temperature", "Temperature override (blank = engine)", value=ov_init.get("temperature"), kind="float"),
+            FormField("top-p", "Top-p override (blank = engine)", value=ov_init.get("top-p"), kind="float"),
+            FormField("top-k", "Top-k override (blank = engine)", value=ov_init.get("top-k"), kind="int"),
+            FormField("reasoning-effort", "Reasoning effort (blank = engine)", value=ov_init.get("reasoning-effort") or "", kind="text"),
+        ]
+        validated: dict[str, Any] = {}
+
+        def _validate(values: dict[str, Any]) -> str | None:
+            new_alias = str(values.get("alias") or "").strip()
+            if not new_alias:
+                return "Alias is required: requests ask for an adapter by its alias."
+            for other in self._items:
+                if other["in_config"] and other["key"] != ikey and str(other.get("alias") or "") == new_alias:
+                    return f"Alias already used by another model or adapter: {new_alias}"
+            base_val = str(values.get("base") or "").strip()
+            if not base_val:
+                return "Base model alias is required."
+            if base_val == new_alias:
+                return "Base alias must differ from the adapter's own alias."
+            if base_val not in base_opts_for_select:
+                return f"Base must name a model entry alias ({', '.join(base_opts)})"
+            parsed, perr = self._parse_adapter_input(values.get("adapter"))
+            if perr:
+                return perr
+            ov_out: dict[str, Any] = {}
+            if values.get("temperature") is not None:
+                ov_out["temperature"] = values["temperature"]
+            if values.get("top-p") is not None:
+                ov_out["top-p"] = values["top-p"]
+            if values.get("top-k") is not None:
+                ov_out["top-k"] = values["top-k"]
+            re_s = str(values.get("reasoning-effort") or "").strip()
+            if re_s:
+                ov_out["reasoning-effort"] = re_s
+            errs = self._validate_model_overrides(ov_out, "")
+            if errs:
+                return "; ".join(str(e) for e in errs)[:230]
+            built: dict[str, Any] = {"alias": new_alias, "base": base_val, "adapter": parsed}
+            built.update(ov_out)
+            validated["entry"] = built
+            return None
+
+        title = "Edit adapter entry" if it is not None else "Add adapter entry"
+        modal = FormModal(title, fields, submit_label="Save", validate=_validate)
+        cfg_path = self._config_path()
+
+        def _on_done(result: dict[str, Any] | None) -> None:
+            if result is None or "entry" not in validated:
+                return
+            new_entry = dict(validated["entry"])
+            new_alias = str(new_entry.get("alias") or "")
+            base_val = str(new_entry.get("base") or "")
+
+            def _confirm(ok: bool | None) -> None:
+                if not ok:
+                    return
+
+                def _work() -> None:
+                    try:
+                        cfg = load_jsonc(cfg_path)
+                        models_list = [dict(e) for e in (cfg.get("models") or []) if isinstance(e, dict)]
+                        if not any("base" not in e and str(e.get("alias") or "") == base_val for e in models_list):
+                            raise ValueError(f"Base '{base_val}' is not a model entry alias in {cfg_path.name}")
+                        if it is not None:
+                            idx = self._find_fresh_entry_index(models_list, entry, model_path, cfg_path, cfg_index)
+                            if idx is None:
+                                raise ValueError("Adapter entry no longer found in config")
+                            for j, e in enumerate(models_list):
+                                if j != idx and str(e.get("alias") or "") == new_alias:
+                                    raise ValueError(f"Alias already exists in config: {new_alias}")
+                            models_list[idx] = dict(new_entry)
+                        else:
+                            if any(str(e.get("alias") or "") == new_alias for e in models_list):
+                                raise ValueError(f"Alias already exists in config: {new_alias}")
+                            models_list.append(dict(new_entry))
+                        cfg["models"] = models_list
+                        self._ensure_server_port_in_cfg(cfg)
+                        save_json_with_backup(cfg_path, cfg, backup=True)
+                        base_path = model_path
+                        for e in models_list:
+                            if "base" not in e and str(e.get("alias") or "") == base_val:
+                                base_path = self._config_entry_model_path(e, cfg_path)
+                                break
+                        b_item = next((x for x in self._items if not x.get("is_adapter") and str(x.get("alias") or "") == base_val), None)
+                        bfid = str(b_item.get("family_id") or "") if b_item else ""
+                        barch = str(b_item.get("arch") or "") if b_item else ""
+                        self._post_ui(
+                            self._after_adapter_saved,
+                            ikey,
+                            dict(new_entry),
+                            base_path,
+                            base_val,
+                            bfid,
+                            barch,
+                        )
+                    except Exception as exc:
+                        self._post_ui(self._config_write_failed, clean_error_message(exc))
+
+                self.run_worker(_work, thread=True)
+
+            self.app.push_screen(
+                ConfirmModal(
+                    "Update adapter entry?" if it is not None else "Add adapter entry?",
+                    f"Write adapter '{new_alias}' (base '{base_val}') to {cfg_path}? (.prev.json backup kept). Restart server to apply.",
+                    confirm_label="Save",
+                ),
+                _confirm,
+            )
+
+        self.app.push_screen(modal, _on_done)
+        return modal
+
+    def _after_adapter_saved(
+        self,
+        item_key: str | None,
+        saved_entry: dict[str, Any],
+        model_path: str,
+        base_alias: str,
+        family_id: str,
+        arch: str,
+    ) -> None:
+        alias = str(saved_entry.get("alias") or "")
+        key = f"adapter:{alias}"
+        existing = next(
+            (
+                x for x in self._items
+                if x.get("is_adapter") and ((item_key is not None and x["key"] == item_key) or x["alias"] == alias)
+            ),
+            None,
+        )
+        cfg_index = existing.get("config_index") if existing is not None else len(self._items)
+        meta = existing.get("meta") if existing is not None else None
+        item = self._make_item(
+            key=key,
+            model=model_path,
+            alias=alias,
+            in_config=True,
+            config_index=cfg_index,
+            entry=saved_entry,
+            meta=meta,
+            family_id=family_id or (str(existing.get("family_id") or "") if existing else ""),
+            arch=arch or (str(existing.get("arch") or "") if existing else ""),
+            row=dict(existing.get("live") or {}) if existing else {},
+            live_found=bool(existing.get("live")) if existing else False,
+            server_stopped=self._server_stopped(),
+            live_ok=self._live_ok,
+            fmap=self._family_info_map,
+            is_adapter=True,
+            base_alias=base_alias,
+            adapter_spec=saved_entry.get("adapter"),
+        )
+        if existing is not None:
+            self._items = [item if x["key"] == existing["key"] else x for x in self._items]
+        else:
+            self._items.append(item)
+        self._selected_key = key
+        self._selected_alias = alias
+        self._rebuild_tree()
+        self._update_details()
+        label = f"Saved adapter {alias} (restart server to apply)"
+        self._set_status_text(label)
+        self._notify(label)
+        if self._active:
+            self.refresh_data(force=True)
+
     def _after_entry_write_saved(self, item_key: str, model_path: str, saved_entry: dict[str, Any], was_in_config: bool) -> None:
         it = next((x for x in self._items if x["key"] == item_key), None)
         if it is None and not was_in_config:
@@ -2654,7 +3005,23 @@ class ModelsView(Widget):
         if not it["in_config"]:
             self._notify("Model is not in config file")
             return
-        if sum(1 for x in self._items if x["in_config"]) <= 1:
+        is_adapter_item = bool(it.get("is_adapter"))
+        if is_adapter_item:
+            dependents: list[str] = []
+            n_base_models = sum(1 for x in self._items if x["in_config"] and not x.get("is_adapter"))
+        else:
+            dependents = [
+                str(x["alias"])
+                for x in self._items
+                if x["in_config"] and x.get("is_adapter") and str(x.get("base_alias") or "") == str(it["alias"])
+            ]
+            n_base_models = sum(1 for x in self._items if x["in_config"] and not x.get("is_adapter"))
+        if dependents:
+            shown = ", ".join(dependents[:4]) + ("..." if len(dependents) > 4 else "")
+            self._notify(f"Remove adapter entries based on this model first: {shown}")
+            self._set_status_text(f"Cannot remove base '{it['alias']}': used by adapters {shown}")
+            return
+        if not is_adapter_item and n_base_models <= 1:
             self._notify("Basalt requires at least one model in config")
             return
         cfg_path = self._config_path()
@@ -2672,11 +3039,19 @@ class ModelsView(Widget):
                 try:
                     cfg = load_jsonc(cfg_path)
                     models_list = [dict(e) for e in (cfg.get("models") or []) if isinstance(e, dict)]
-                    if len(models_list) <= 1:
-                        raise ValueError("Basalt requires at least one model in config")
                     idx = self._find_fresh_entry_index(models_list, entry, model_path, cfg_path, cfg_index)
                     if idx is None:
                         raise ValueError("Model entry no longer found in config")
+                    if "base" not in entry:
+                        other_bases = [e for j, e in enumerate(models_list) if j != idx and "base" not in e]
+                        if not other_bases:
+                            raise ValueError("Basalt requires at least one model in config")
+                        dangling = [
+                            str(e.get("alias") or "") for e in models_list
+                            if isinstance(e, dict) and "base" in e and str(e.get("base") or "") == str(entry.get("alias") or "")
+                        ]
+                        if dangling:
+                            raise ValueError(f"Adapter entries still reference this base: {', '.join(dangling[:4])}")
                     models_list.pop(idx)
                     cfg["models"] = models_list
                     save_json_with_backup(cfg_path, cfg, backup=True)
@@ -2756,6 +3131,18 @@ class ModelsView(Widget):
         it = next((x for x in self._items if x["key"] == item_key), None)
         if it is None:
             return
+        if it.get("is_adapter"):
+            base_it = next(
+                (
+                    x for x in self._items
+                    if x["in_config"] and not x.get("is_adapter") and str(x["alias"]) == str(it.get("base_alias") or "")
+                ),
+                None,
+            )
+            if base_it is None:
+                self._notify("Base model entry for this adapter was not found in config")
+                return
+            it = base_it
         if not it["in_config"]:
             self._notify("Add model to config before applying plan values")
             return
@@ -2801,7 +3188,7 @@ class ModelsView(Widget):
                     models_list[idx] = updated
                     cfg["models"] = models_list
                     save_json_with_backup(cfg_path, cfg, backup=True)
-                    self._post_ui(self._after_entry_write_saved, item_key, model_path, updated, True)
+                    self._post_ui(self._after_entry_write_saved, str(it["key"]), model_path, updated, True)
                 except Exception as exc:
                     self._post_ui(self._config_write_failed, clean_error_message(exc))
 

@@ -117,10 +117,17 @@ def test_catalog_loading_and_matching(basalt_root: Path, tmp_path: Path) -> None
         pytest.skip("basalt_root model catalog missing")
     cat = ModelFamilyCatalog(basalt_root, cache_path=tmp_path / "cache.json")
     fams = cat.families()
-    assert len(fams) == 14
+    assert len(fams) in (14, 15)
     assert all(f.arch for f in fams)
     cats = cat.families_by_category()
-    assert len(cats["moe"]) + len(cats["dense"]) == 14
+    assert len(cats["moe"]) + len(cats["dense"]) == len(fams)
+
+    hy41 = cat.get_family("Hy4.1-flash")
+    if hy41 is not None:
+        assert hy41.arch == "hy4flash"
+        assert cat.guide_path("Hy4.1-flash") is not None
+        assert cat.match_family(ModelMeta(path="Hy4.1-flash-NVFP4.basalt", arch="hy4flash"), filename="Hy4.1-flash-NVFP4.basalt") == "Hy4.1-flash"
+        assert cat.match_family(ModelMeta(path="Hy4-flash-NVFP4.basalt", arch="hy4flash"), filename="Hy4-flash-NVFP4.basalt") == "Hy4-flash"
     assert cats["moe"] and cats["dense"]
 
     q4 = cat.get_family("Qwen4-35B-A3B")

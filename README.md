@@ -8,11 +8,11 @@ Inspired by k9s, lazygit, btop, and gh. MIT licensed, copyright (c) 2026 [ryanle
 
 ## Requirements
 
-- A working [Basalt](https://github.com/jesdga95/basalt) installation containing its engine (`bin/basalt.exe` on Windows, `bin/basalt` on Linux), its `.venv` server environment, and a v2 `basalt_config.json`. This launcher's releases track Basalt's versions (for example `v0.11.0` matches [Basalt `v0.11.0`](https://github.com/jesdga95/basalt/releases/tag/v0.11.0)).
+- A working [Basalt](https://github.com/jesdga95/basalt) installation containing its engine (`bin/basalt.exe` on Windows, `bin/basalt` on Linux), its `.venv` server environment, and a v2 `basalt_config.json`. This launcher's releases track Basalt's versions (for example `v0.12.0` matches [Basalt `v0.12.0`](https://github.com/jesdga95/basalt/releases/tag/v0.12.0) and supports Basalt 0.12.0's adapter features).
 - Supported platforms (set by Basalt's own hardware and OS support):
   - Windows 10 1903+ x64 or Windows on Arm, with an NVIDIA Blackwell GPU (RTX 50 series `sm_120`, or RTX Spark integrated Blackwell `sm_121`).
   - Linux x86-64 (AVX2) or Linux Arm64 (DGX Spark / GB10 `sm_121`), with an NVIDIA Blackwell GPU.
-  - No macOS support (neither engine nor launcher runs on macOS). See Basalt's [platforms](https://github.com/jesdga95/basalt/blob/v0.11.0/docs/platforms.md) and [Requirements](https://github.com/jesdga95/basalt#requirements) for Basalt's GPU, NVIDIA driver (R580+), CUDA 13 cuBLAS, glibc and system RAM requirements (MoE experts that do not fit in VRAM live in system RAM).
+  - No macOS support (neither engine nor launcher runs on macOS). See Basalt's [platforms](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/platforms.md) and [Requirements](https://github.com/jesdga95/basalt#requirements) for Basalt's GPU, NVIDIA driver (R580+), CUDA 13 cuBLAS, glibc and system RAM requirements (MoE experts that do not fit in VRAM live in system RAM).
 - [uv](https://docs.astral.sh/uv/) on `PATH`. See the next subsection.
 - A modern truecolor terminal such as Windows Terminal, WezTerm, Alacritty, or a modern Linux terminal emulator.
 
@@ -50,8 +50,8 @@ Download `basalt-launcher-vX.Y.Z-<platform>` for your platform (`windows-x64.zip
 Linux example:
 
 ```sh
-tar xzf basalt-launcher-v0.11.0-linux-x64.tar.gz
-cd basalt-launcher-v0.11.0-linux-x64
+tar xzf basalt-launcher-v0.12.0-linux-x64.tar.gz
+cd basalt-launcher-v0.12.0-linux-x64
 uv sync
 ./basalt-launcher.sh --root /path/to/basalt
 ```
@@ -59,9 +59,9 @@ uv sync
 Windows (unzip the zip first; from PowerShell):
 
 ```powershell
-cd basalt-launcher-v0.11.0-windows-x64
+cd basalt-launcher-v0.12.0-windows-x64
 uv sync
-.\basalt-launcher.bat --root "E:/path/to/basalt-v0.11.0-windows-x64"
+.\basalt-launcher.bat --root "E:/path/to/basalt-v0.12.0-windows-x64"
 ```
 
 ### Option B: From source
@@ -90,7 +90,7 @@ Press `1`-`6` (or click a tab) to switch views. Use the mouse freely: buttons, t
 | Key | View | What it does |
 | --- | --- | --- |
 | `1` | Overview | Live decode tok/s and sparkline, KV cache and slots, GPU VRAM/utilization meters, model load states, recent activity, and copyable endpoint URLs. Start (normal or lazy), Stop, Restart, Pause/Resume, Load/Unload, Clear cache, VRAM reserve, All instances summary, Prompt Lab, Benchmark, Discover. |
-| `2` | Models | Browse models grouped by family (`MoE`/`Dense`), GPU, or state; filter with `/`; scan folders for `.basalt` packs; read Overview, Family Guide and Overrides; Add model wizard; `--gpu-plan` VRAM/RAM fit precheck; per-entry KV, context, spec, sampling and reasoning overrides filtered to each model's architecture. |
+| `2` | Models | Browse models grouped by family (`MoE`/`Dense`), GPU, or state; filter with `/`; scan folders for `.basalt` packs; read Overview, Family Guide and Overrides; Add model wizard; add/edit LoRA and control vector adapter entries (`n` or `m` menu); `--gpu-plan` VRAM/RAM fit precheck; per-entry KV, context, spec, sampling and reasoning overrides filtered to each model's architecture. |
 | `3` | Launch & Profiles | Create, clone, rename, import and export Environment Profiles. Edit four separated layers (`Server`, `Engine`, `Models` entries, `CLI`) with live conflict checks and command/config preview. `Check config` runs `basalt config check`; `Start` or `Apply` launches a profile or writes a config file with a `.prev.json` backup. |
 | `4` | Requests | Live request monitor filtered by status (All/Active/Errors), model, or `/` text. Side detail pane with answer, thinking, tools, timings and raw JSON views; `Enter` opens a full-screen reader; `Answer now` for requests with a session ID; `Clear finished` clears old rows. |
 | `5` | Logs | Combined startup logs and SSE `/api/logs/stream`. Default Console (native) mode keeps clean server lines plus engine warnings/errors and hides progress noise; Engine verbose (all) shows everything. Level/source/regex filters, Follow (`f`), Pause (`p`), Wrap, Export (`E`). |
@@ -112,14 +112,29 @@ Prompt Lab attaches both an `x-client-request-id` header and a `session_id` to e
 
 Basalt applies command-line flags to every model and gives them priority over the config file. Passing `--kv` or `--temperature` on the command line breaks mixed model families (for example Qwen4 together with Muse-Glimmer). Basalt Launcher avoids this by writing:
 
-- `server`: pure server options (`host`, `port`, `max-loaded-models`, `lazy`, `mock-engine`, etc.).
-- `engine`: shared defaults (`MODEL_OPTIONS` and engine flags; unknown engine flags are skipped per model here).
-- `models[i]`: each model's own `model`, `alias`, and overrides filtered by its `arch` via Basalt's `data/flags.toml`.
+- `server`: pure server options (`host`, `port`, `max-loaded-models`, `lazy`, `mock-engine`, `log-colors`, etc.).
+- `engine`: shared defaults (`MODEL_OPTIONS` and shared engine flags; unknown engine flags are skipped per model here). `adapter` and `base` are **never** written into `engine` (Basalt accepts them only in model entries).
+- `models[i]`: normal entries carry `model`, `alias`, and overrides filtered by `arch`; adapter entries carry `base`, `adapter`, `alias`, and sampling/thinking overrides only.
 - Command line: only process-level flags (`--config`, `--port`, `--python`, `--api-key`) plus explicit `extra_cli` with a warning.
 
 API keys are never written into config files (Basalt refuses `api-key` there); pass them with `--api-key` or the `BASALT_API_KEY` environment variable. `lazy` and `mock-engine` are written into `server` config because Basalt has no `--no-lazy` switch.
 
 Single-server multi-model modes follow `max-loaded-models`: swap mode (`1`) lets several models share one GPU by swapping, while parallel residency (`> 1`) requires pairwise disjoint GPU sets. On Windows, Basalt's RAM model parking (`model-cache-mib`) is unsupported and blocked by validation, and `/sleep` can return `501 unsupported` (use Unload or `idle-unload` to free VRAM). Full placement, multi-GPU `gpu-mode` rules, and `--gpu-plan` output fields: [docs/configuration-and-instances.md](docs/configuration-and-instances.md).
+
+### Adapters and Basalt 0.12.0 parameter changes
+
+Basalt 0.12.0 runs LoRA adapters and control vectors beside a base model without a second copy of its weights, each under its own model name (Qwen4-35B-A3B, Qwen3.8-Flash-Next, Muse Glimmer 1.5, Mistral 5 Nano, and DeepSeek 4.1; see Basalt's official [Adapters guide](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/configuration/adapters.md) for exact limits).
+
+- **Model-bound adapter:** put `adapter` in a normal model entry (or a Profile recipe's overrides) to apply an adapter to that entry's own name: a file path string, an object like `{"file": "v.gguf", "mode": "project", "scale": 0.8, "decode-only": true}`, or a list of them.
+- **Named adapter entry (`base` + `adapter`):** in **Models**, press `n` (or choose **Add adapter entry...** in the `m` actions menu) to create an entry such as `{"alias": "Qwen4-steered", "base": "Qwen4", "adapter": "vector.gguf"}` in `basalt_config.json`. `e` edits it, `x` removes it. In **Launch & Profiles**, importing a config that has adapter entries turns them into adapter recipes you can edit in the Models layer (`base`, `adapter`, and the 16 allowed sampling/thinking keys).
+- **Adapter entry rules enforced by validation:** `base` must be the `alias` of a non-adapter model entry in the same config; `alias` is required and unique; only the 16 sampling/thinking keys (`temperature`, `top-p`, `top-k`, `min-p`, penalties, `seed`, `reasoning-*`, `thinking-loop-tokens`, `thinking-max-codeblocks`, `answer-room`, `fit-max-tokens`) may appear beside `base`/`adapter`/`alias`  -  engine settings like `kv`, `gpu`, `max-context`, or `terse` belong on the base entry.
+- **Shared engine behavior:** load/unload/sleep/wake actions on an adapter row in Models or the CLI act on its base model's engine (the launcher routes them to `base_alias`). Adapter entries are fixed at server start: restart the server after adding or changing them. Once adapter entries exist in a config, clients must send an explicit `model` name (unknown or missing names get HTTP 404). `models ls` and `models ls --json` show each adapter's `parent`.
+- **Removed in Basalt 0.12.0:** the old `--control-vector`, `--control-vector-scaled`, `--control-vector-layer-range`, `--cvec-mode`, and `--cvec-dir` flags/config keys and the `experimental_speed_projection` request field are gone. Basalt's `config check` refuses them and the launcher reads flags from `flags.toml`, so they are not offered for new configs; use `adapter` / `--adapter` instead. Basalt 0.12.0 release archives also no longer include Qwen3.6-35B-A3B (`qwen35moe`); its successor is Qwen4-35B-A3B (custom source builds with `-DBASALT_MODELS=qwen35moe` still work).
+- **New options:** `terse` (switch, under `engine` or a model entry: appends the Qwen Sharp terse block on Qwen4 unless the request sets `chat_template_kwargs.terse`), `log-colors` (`auto`/`on`/`off`, pure server option), `basalt-bench --notes TEXT`, and `--kv-resident host` (Mistral 5 Nano, Muse Glimmer 1.5) or `--kv-resident auto` (Muse Glimmer 1.5) alongside numeric `kv-resident` cell counts for Qwen4. Host/auto KV modes can run with multiple slots; numeric `kv-resident > 0` and `kv-disk` streaming still require `max-running = 1`, and `kv-disk` still requires numeric `kv-resident >= max(20480, spec * 2056)` and `kv = "int8"`.
+
+### Upgrading an installed Basalt (for example 0.11.0 -> 0.12.0)
+
+Unpack the new Basalt archive side by side (`basalt-v0.12.0-...` next to `basalt-v0.11.0-...`), run `uv sync` inside the new folder to create its `.venv`, copy your `basalt_config.json` (and any cuBLAS/FFmpeg DLLs you placed beside `basalt.exe` or launcher helper scripts) into the new folder, then verify with `bin/basalt config check basalt_config.json` and `bin/basalt doctor`. Point the launcher at the new folder via `--root`, `BASALT_ROOT`, or **System -> Instances & root**, and update saved instance `root` / profile `basalt_root` values if they pointed to the old folder (profiles saved in launcher `data/profiles/` can also be re-imported from the new `basalt_config.json`). Pack format (`v2`/`v3`) and config version (`2`) are unchanged, so existing `.basalt` packs do not need reconversion.
 
 ## Multi-instance and quitting
 
@@ -148,6 +163,8 @@ Process stops signal only verified process trees (checked with PID creation time
 | `/` | Focus filter input (where supported) |
 | `Esc` | Close modal / cancel dialog |
 | `q` | Quit |
+
+In **Models** specifically, `e` edits the selected config entry, `a` opens the Add model wizard, `n` opens the Add adapter entry form, `x` removes the selected entry from config (never deletes files on disk), and `m` opens the model actions menu.
 
 At the bottom of the screen, action buttons sit on a bar separated by a divider line from the **key-badge hint bar**: view-specific keys appear as chips on the left (they adapt to state, e.g. Start vs Stop), and global keys are right-aligned. Notifications appear briefly in the top-right corner below the tabs with slide/fade animations, never shifting page layout or covering bottom buttons; click a toast to dismiss it.
 
@@ -207,11 +224,12 @@ Run `uv run basalt-launcher <subcommand> --help` for all flags.
 - **Greyed-out buttons** such as `Clear cache` or `VRAM`: they only work while the Basalt server process is running.
 - **`Answer now` reports not in thinking phase**: it only shortens an active thinking phase. Prompt Lab supports it directly during thinking.
 - **Missing Blackwell GPU, cuBLAS or driver errors**: these come from Basalt itself; follow Basalt's [Requirements](https://github.com/jesdga95/basalt#requirements) (NVIDIA R580+ driver, CUDA 13 cuBLAS on the loader path or beside `basalt.exe` on Windows, NVIDIA Blackwell GPU). `--gpu-plan` and hardware doctor checks need a working Basalt CUDA environment.
+- **Upstream Basalt 0.12.0 notes:** `/metrics` answers HTTP 503 while the server is still starting (normal; the dashboard polls again once ready). Upstream also tracks a Windows issue where, with several models in one config, loading another model after unloading the first can fail until the server restarts ([#4961](https://github.com/jesdga95/basalt/issues/4961)); restarting the server works around it.
 
 ## Documentation
 
 - **User guides:** [release archives and manifest](docs/release-manifest.md) (archive contents, `release.json`, SHA-256 verification), [configuration layers, multi-GPU placement, and multi-instance rules](docs/configuration-and-instances.md).
-- **Upstream Basalt:** [github.com/jesdga95/basalt](https://github.com/jesdga95/basalt), [Basalt Requirements](https://github.com/jesdga95/basalt#requirements), [Basalt platforms and release archives](https://github.com/jesdga95/basalt/blob/v0.11.0/docs/platforms.md#release-archives), [Basalt releases](https://github.com/jesdga95/basalt/releases).
+- **Upstream Basalt:** [github.com/jesdga95/basalt](https://github.com/jesdga95/basalt), [Basalt Requirements](https://github.com/jesdga95/basalt#requirements), [Basalt platforms and release archives](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/platforms.md#release-archives), [Basalt adapters guide](https://github.com/jesdga95/basalt/blob/v0.12.0/docs/configuration/adapters.md), [Basalt releases](https://github.com/jesdga95/basalt/releases).
 - **Architecture contracts:** [Basalt HTTP/SSE and backend contracts](docs/contracts.md), [UI contracts and data shapes](docs/ui-contracts.md).
 - **Releasing:** [docs/release-manifest.md](docs/release-manifest.md) (version tracking and repeatable runbook).
 - **Coding agents:** read [AGENTS.md](AGENTS.md) for module map, hard rules, tests, and Textual 8 notes.

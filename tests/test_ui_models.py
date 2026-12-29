@@ -472,18 +472,26 @@ def test_add_model_button_always_opens_wizard_and_writes_backup(tmp_path: Path) 
             # Nonexistent path rejected inline without closing modal.
             modal.query_one("#wiz-model", Input).value = str(tmp_path / "does-not-exist.basalt")
             modal.query_one("#wiz-alias", Input).value = "muse-added"
+            err0 = _plain(modal.query_one("#wiz-error", Static))
             await pilot.click("#wiz-submit")
-            await pilot.pause(0.05)
+            assert await settle(
+                pilot,
+                lambda: _plain(modal.query_one("#wiz-error", Static)).strip() != ""
+                and _plain(modal.query_one("#wiz-error", Static)) != err0,
+            )
             assert pilot.app.screen is modal
-            assert _plain(modal.query_one("#wiz-error", Static)).strip()
+            err1 = _plain(modal.query_one("#wiz-error", Static))
 
             # Duplicate alias rejected inline.
             modal.query_one("#wiz-model", Input).value = f'"{muse_file}"'
             modal.query_one("#wiz-alias", Input).value = "qwen-alpha"
             await pilot.click("#wiz-submit")
-            await pilot.pause(0.05)
+            assert await settle(
+                pilot,
+                lambda: _plain(modal.query_one("#wiz-error", Static)) != err1
+                and "qwen-alpha" in _plain(modal.query_one("#wiz-error", Static)),
+            )
             assert pilot.app.screen is modal
-            assert "qwen-alpha" in _plain(modal.query_one("#wiz-error", Static))
 
             # Valid submit: alias manually set stays manual; defaults fill kv/context.
             modal.query_one("#wiz-model", Input).value = f'"{muse_file}"'

@@ -1103,19 +1103,33 @@ class DashboardView(Widget):
             "asleep": "#22d3ee",
         }
 
+        by_alias_cfg = {
+            str(e.get("alias")): e
+            for e in (self._cfg_models or [])
+            if isinstance(e, dict) and e.get("alias") and "base" not in e
+        }
         for entry in self._cfg_models:
-            mpath = str(entry.get("model") or "")
-            alias = str(entry.get("alias") or Path(mpath).stem or mpath)
+            is_adapter_entry = "base" in entry
+            mpath = "" if is_adapter_entry else str(entry.get("model") or "")
+            alias = str(entry.get("alias") or (Path(mpath).stem if mpath else ""))
             if not alias:
                 continue
             m = live_by_key.get(alias)
-            if m is None:
+            if m is None and mpath:
                 for mid, cand in live_by_key.items():
+                    if cand.get("parent"):
+                        continue
                     if Path(str(cand.get("id") or "")).stem == Path(mpath).stem or str(cand.get("id")) == mpath:
                         m = cand
                         alias = mid
                         break
+            eff_entry = entry
+            if is_adapter_entry:
+                b_cfg = by_alias_cfg.get(str(entry.get("base") or "")) or {}
+                eff_entry = {**b_cfg, **entry}
             used_keys.add(alias)
+            if m and m.get("id"):
+                used_keys.add(str(m["id"]))
             if running and m is not None:
                 st_obj = m.get("status")
                 st = str(st_obj.get("value") if isinstance(st_obj, dict) else (st_obj or "unknown")).lower()
@@ -1126,7 +1140,7 @@ class DashboardView(Widget):
                 st = "configured" if not running else "unloaded"
                 rq = "-"
             style = styles.get(st, "default")
-            out.append((alias[:32], st, style, ctx_for(entry, m or {}, st), kv_for(entry, m or {}), rq, alias))
+            out.append((alias[:32], st, style, ctx_for(eff_entry, m or {}, st), kv_for(eff_entry, m or {}), rq, alias))
 
         if running:
             for mid, m in live_by_key.items():

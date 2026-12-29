@@ -3,15 +3,112 @@
 from __future__ import annotations
 
 import json
+import math
+import os
+import re
 import tomllib
 from pathlib import Path
 from typing import Any
 
 from basalt_launcher.types import FlagSpec
 
+ADAPTER_SPEC_KEYS = frozenset({"file", "scale", "layers", "mode", "decode-only"})
+ADAPTER_MODES = ("add", "project")
+_ADAPTER_OPT_FRAGMENT_RE = re.compile(r",(name|scale|layers|mode|decode-only)=")
+_PENALTY_WINDOW_MAX = 4096
+# key -> (is_int, predicate, expected text) mirroring Basalt serve/config.py SAMPLING_KEYS
+_SAMPLING_RULES: dict[str, tuple[bool, Any, str]] = {
+    "temperature": (False, lambda v: v >= 0, "a number >= 0"),
+    "top-p": (False, lambda v: 0 < v <= 1, "0 < top-p <= 1"),
+    "min-p": (False, lambda v: 0 <= v <= 1, "0 <= min-p <= 1"),
+    "top-k": (True, lambda v: v >= -1, "an integer >= -1"),
+    "presence-penalty": (False, lambda v: True, "a number"),
+    "frequency-penalty": (False, lambda v: True, "a number"),
+    "repetition-penalty": (False, lambda v: v > 0, "a number > 0"),
+    "penalty-last-n": (True, lambda v: 0 <= v <= _PENALTY_WINDOW_MAX, f"an integer 0..{_PENALTY_WINDOW_MAX}"),
+    "seed": (True, lambda v: -2 ** 63 <= v < 2 ** 64, "an integer"),
+    "thinking-temperature": (False, lambda v: v >= 0, "a number >= 0"),
+}
+
 
 def _norm_key(key: Any) -> str:
     return str(key).strip().lower().replace("_", "-").removeprefix("--")
+
+
+def _abs_file_str(path_str: str, base_dir: Path | str) -> str:
+    raw = str(path_str)
+    if raw.startswith(("http://", "https://", "hf:")):
+        return raw
+    p = Path(os.path.expanduser(raw))
+    if not p.is_absolute():
+        p = Path(base_dir) / p
+    return os.path.normpath(os.path.abspath(str(p)))
+
+
+def normalize_adapter_paths(value: Any, base_dir: Path | str) -> Any:
+    """Resolve relative adapter file paths against base_dir, preserving str/dict/list shape."""
+    if isinstance(value, str):
+        if not value.strip() or _ADAPTER_OPT_FRAGMENT_RE.search(value):
+            return value
+        return _abs_file_str(value, base_dir)
+    if isinstance(value, dict):
+        out = dict(value)
+        fval = out.get("file")
+        if isinstance(fval, str) and fval.strip() and not _ADAPTER_OPT_FRAGMENT_RE.search(fval):
+            out["file"] = _abs_file_str(fval, base_dir)
+        return out
+    if isinstance(value, list):
+        return [normalize_adapter_paths(v, base_dir) for v in value]
+    return value
+
+
+def validate_adapter_spec(value: Any, label: str = "adapter") -> str | None:
+    """Validate a JSON config 'adapter' value (file path, {file, ...} object, or list).
+
+    Mirrors Basalt's serve/adapters.py read() checks. Returns error string or None.
+    """
+    items = value if isinstance(value, list) else [value]
+    if not items:
+        return f"{label}: an empty list names no adapter file"
+    decode_only_seen: bool | None = None
+    for item in items:
+        spec = {"file": item} if isinstance(item, str) else item
+        if not isinstance(spec, dict):
+            return f'{label}: expected a file path, a {{"file": ...}} object, or a list of these'
+        unknown = [k for k in spec if k not in ADAPTER_SPEC_KEYS]
+        if unknown:
+            return f"{label}: {unknown[0]!r} is not an adapter setting (file, scale, layers, mode, decode-only)"
+        fval = spec.get("file")
+        if not isinstance(fval, str) or not fval.strip() or any(c in fval for c in "\0\r\n"):
+            return f'{label}: "file" must be a non-empty path without line breaks'
+        if _ADAPTER_OPT_FRAGMENT_RE.search(fval):
+            return f"{label}: file path must not contain ,name= ,scale= ,layers= ,mode= or ,decode-only= fragments"
+        if "scale" in spec:
+            scale = spec["scale"]
+            if isinstance(scale, bool) or not isinstance(scale, (int, float)) or not math.isfinite(scale) or scale == 0:
+                return f"{label}: scale must be a number other than 0, not {scale!r}"
+        if "layers" in spec:
+            layers = spec["layers"]
+            if not (
+                isinstance(layers, list)
+                and len(layers) == 2
+                and all(type(x) is int for x in layers)
+                and 0 <= layers[0] <= layers[1]
+            ):
+                return f"{label}: layers must be [first, last] with 0 <= first <= last, not {layers!r}"
+        if "mode" in spec and spec["mode"] not in ADAPTER_MODES:
+            return f"{label}: mode must be add or project, not {spec['mode']!r}"
+        item_decode_only = False
+        if "decode-only" in spec:
+            do = spec["decode-only"]
+            if not isinstance(do, bool):
+                return f"{label}: decode-only must be true or false, not {do!r}"
+            item_decode_only = do
+        if decode_only_seen is None:
+            decode_only_seen = item_decode_only
+        elif decode_only_seen != item_decode_only:
+            return f"{label}: decode-only must match across every file of the same adapter"
+    return None
 
 
 def _schema_types(prop: Any) -> set[str]:
@@ -68,10 +165,11 @@ class FlagCatalog:
 
     Verified scope mapping (serve/config.py):
       scope == "model-entry" -> keys "model", "alias": in_model only (excluded from entry_specs).
-      scope == "entry" -> 30 MODEL_OPTIONS: in_engine=True and in_model=True (not in server).
+      scope == "entry" -> MODEL_OPTIONS (31 in Basalt 0.12.0, 30 in 0.11): in_engine=True and in_model=True (not in server).
       no scope in [server] (and not cli_only) -> in_server=True only (in_engine=False, in_model=False).
       scope == "command-line" -> engine-bin, config, api-key, api-key-file: cli_only=True, all in_* False.
-      [engine] entries -> in_engine=True and in_model=True, in_server=False.
+      [engine] entries -> in_engine=True and in_model=True, in_server=False, except
+      entries marked doc.where == "entry only" (e.g. adapter in Basalt 0.12.0+), which are in_model=True only.
     """
 
     def __init__(self, basalt_root: Path | str) -> None:
@@ -82,6 +180,7 @@ class FlagCatalog:
         self._engine: dict[str, FlagSpec] = {}
         self._model_option_keys: set[str] = set()
         self._custom_keys: set[str] = set()
+        self._server_types: dict[str, str] = {}
         self._entry_lookup: dict[str, FlagSpec] = {}
 
         try:
@@ -138,6 +237,7 @@ class FlagCatalog:
             schema_boolean = bool(s_types) and s_types <= {"boolean", "null"} and "boolean" in s_types
             choices = tuple(f.get("choices") or ())
             t = str(f.get("type") or "")
+            self._server_types[key] = t
             if action in ("switch", "on-off") or schema_boolean:
                 value_type = "boolean"
             elif choices:
@@ -188,8 +288,10 @@ class FlagCatalog:
                 if t == "custom":
                     self._custom_keys.add(key)
 
+            doc = entry.get("doc") if isinstance(entry.get("doc"), dict) else {}
+            in_engine = doc.get("where") != "entry only"
             spec = self._make_spec(
-                key, f, entry, value_type, choices, action, False, True, True, False, "engine", self._engine_raw
+                key, f, entry, value_type, choices, action, False, in_engine, True, False, "engine", self._engine_raw
             )
             self._engine[key] = spec
 
@@ -267,8 +369,8 @@ class FlagCatalog:
         return [s for k, s in self._server.items() if k in self._model_option_keys]
 
     def engine_specs(self, arch: str | None = None, include_unapplicable: bool = False) -> list[FlagSpec]:
-        """Specs from the [engine] table, filtered by supports_arch when requested."""
-        specs = list(self._engine.values())
+        """Specs from the [engine] table allowed in the engine block, filtered by arch when requested."""
+        specs = [s for s in self._engine.values() if s.in_engine]
         if not include_unapplicable:
             specs = [s for s in specs if s.supports_arch(arch)]
         return specs
@@ -296,6 +398,42 @@ class FlagCatalog:
             return f"Unknown setting: {label}"
         if value is None:
             return f"{label}: null is not a valid value"
+        if nkey == "adapter":
+            return validate_adapter_spec(value, label)
+        if nkey == "kv-resident":
+            if isinstance(value, bool):
+                return f"{label}: expected a non-negative cell count or host/auto, got boolean"
+            if isinstance(value, int):
+                return None if value >= 0 else f"{label}: must be at least 0"
+            if isinstance(value, str):
+                s = value.strip()
+                if s in ("host", "auto") or (s.isascii() and s.isdigit()):
+                    return None
+            return f'{label}: expected 0, a non-negative cell count, "host", or "auto", got {value!r}'
+        st = self._server_types.get(nkey, "") if spec.source == "server" else ""
+        if st == "sampling":
+            return self._validate_sampling_value(label, nkey, value)
+        if st == "budget":
+            iv = self._parse_whole_number(value)
+            if iv is None or iv < 0:
+                return f"{label}: expected a whole number >= 0, got {value!r}"
+            return None
+        if st == "answer-room":
+            if value == "auto":
+                return None
+            iv = self._parse_whole_number(value)
+            if iv is None or iv < 0:
+                return f"{label}: expected auto or a whole number of tokens >= 0, got {value!r}"
+            return None
+        if st == "video-tokens":
+            iv = self._parse_whole_number(value)
+            if iv is None or not (64 <= iv <= 262144):
+                return f"{label}: expected a whole number from 64 to 262144, got {value!r}"
+            return None
+        if nkey == "kv-pool":
+            if value is True or isinstance(value, str) or (isinstance(value, int) and not isinstance(value, bool)):
+                return None
+            return f"{label}: expected true, full, or a token count, got {value!r}"
 
         vt = spec.value_type
         if vt == "boolean":
@@ -321,7 +459,7 @@ class FlagCatalog:
             if not spec.choices and not isinstance(value, str):
                 return f"{label}: expected a string choice, got {type(value).__name__}"
             return None
-        if nkey in self._custom_keys:
+        if spec.source == "engine" and nkey in self._custom_keys:
             if isinstance(value, (str, int, float, bool)):
                 return None
             return f"{label}: expected a string, number, or boolean, got {type(value).__name__}"
@@ -331,6 +469,41 @@ class FlagCatalog:
             return f"{label}: expected a string or number, got {type(value).__name__}"
         if not isinstance(value, str):
             return f"{label}: expected a string, got {type(value).__name__}"
+        return None
+
+    @staticmethod
+    def _parse_whole_number(value: Any) -> int | None:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str):
+            s = value.strip()
+            if re.fullmatch(r"[+-]?\d+", s):
+                return int(s)
+        return None
+
+    @staticmethod
+    def _validate_sampling_value(label: str, nkey: str, value: Any) -> str | None:
+        is_int, ok, expected = _SAMPLING_RULES.get(
+            nkey, (False, lambda v: True, "a number")
+        )
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            return f"{label}: expected a string or number, not {value!r}"
+        text = str(value).strip()
+        try:
+            if is_int:
+                if not re.fullmatch(r"[+-]?\d+", text):
+                    raise ValueError(text)
+                num: int | float = int(text)
+            else:
+                num = float(text)
+                if not math.isfinite(num):
+                    raise ValueError(text)
+        except ValueError:
+            return f"{label}: expected {expected}, not {value!r}"
+        if not ok(num):
+            return f"{label}: expected {expected}, not {value!r}"
         return None
 
     def _validate_key_placement(self, section: str, orig_key: str, nkey: str, arch: str | None) -> tuple[FlagSpec | None, str | None]:

@@ -810,6 +810,8 @@ def _print_model_rows(rows: list[dict[str, Any]]) -> None:
             parts.append(f"kv={kv}")
         if row.get("asleep"):
             parts.append("(asleep)")
+        if row.get("parent"):
+            parts.append(f"parent={row['parent']}")
         print("  ".join(parts))
 
 

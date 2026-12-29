@@ -40,9 +40,9 @@ live in `docs/configuration-and-instances.md`.
 
 | Layer | Contents | Behavior at startup |
 | --- | --- | --- |
-| `server` | Pure server options (`host`, `port`, `web-port`, `max-loaded-models`, `max-queue`, `queue-timeout`, `lazy`, `mock-engine`, `model-cache-mib`, etc.) | Process-wide options. |
-| `engine` | `MODEL_OPTIONS` shared defaults plus engine flags (`kv`, `max-context`, `spec`, `vram-reserve-mib`, etc.) | Inherited by entries unless overridden. Engine flags unknown to a model are auto-skipped here with a log note. |
-| `models[i]` | `model`, `alias`, plus flat entry overrides filtered by `arch` | Highest config priority. An unsupported engine flag inside `models[i]` makes that model fail startup checks. |
+| `server` | Pure server options (`host`, `port`, `web-port`, `max-loaded-models`, `max-queue`, `queue-timeout`, `lazy`, `mock-engine`, `model-cache-mib`, `log-colors`, etc.) | Process-wide options. |
+| `engine` | `MODEL_OPTIONS` shared defaults plus shared engine flags (`kv`, `max-context`, `spec`, `vram-reserve-mib`, etc.); `adapter` and `base` are entry-only and excluded | Inherited by entries unless overridden. Engine flags unknown to a model are auto-skipped here with a log note. |
+| `models[i]` | Model entry: `model`, `alias`, plus flat entry overrides filtered by `arch`. Adapter entry (0.12.0+): `base`, `adapter`, `alias`, plus only `ADAPTER_ENTRY_OPTIONS` (16 sampling/thinking keys) | Highest config priority. An unsupported engine flag inside a model entry makes that model fail startup checks; any non-whitelisted key on an adapter entry stops startup. |
 
 Additional rules:
 
@@ -54,6 +54,18 @@ Additional rules:
 - `engine-bin` is internal to `basalt serve` and is never passed by the launcher.
 - `FlagCatalog` parses `data/flags.toml` and checks `models` allowlists, `except` blocklists, and
   `scope` against each model's `arch` (`ModelFamilyCatalog` + `.basalt` header `meta` section).
+- Basalt 0.12.0 specifics (verified against live `bin/basalt config check --json` on `v0.12.0 (09a63c2896)`):
+  - `data/flags.toml` `[engine].adapter` sets `doc.where = "entry only"`; `engine.adapter` is refused by
+    `config check` (`set it in a model entry`), and `adapter` in `models[i]` must have `model` or `base`.
+  - Five old flags/keys were removed: `control-vector`, `control-vector-scaled`,
+    `control-vector-layer-range`, `cvec-mode`, `cvec-dir` (`--control-vector is not an engine flag`).
+  - `terse` is the 31st `MODEL_OPTIONS` entry (`scope="entry"`, switch). `log-colors` is a pure server
+    option (`auto`/`on`/`off`). `kv-resident` changed to `type="custom"`, `value="N|host|auto"`.
+  - `basalt config check` checks flag existence, option placement, argparse-level value parsing,
+    and adapter entry structure (`adapters.read` / `base_of_entry` rules), **not** adapter file
+    existence or engine-side numeric minima (for example it accepts `kv-resident: 10` or
+    `kv-resident: "host"` on Qwen4, which the engine checks at load). Adapter entries must not
+    set `terse` either (it is not one of the 16 `ADAPTER_ENTRY_OPTIONS`).
 
 ## 4. HTTP and SSE protocol facts
 
@@ -73,9 +85,20 @@ Additional rules:
   for C++ engine stderr and server tags otherwise; normalize `lvl` case-insensitively
   (`err`/`error` -> `"error"`, `warn`/`warning` -> `"warn"`).
 
-### Control endpoints
+### Control endpoints and model rows
 
 - `POST /v1/load` / `POST /v1/unload`: `{"model": name}` (or `{}` for currently shown model).
+  Naming an adapter alias in load/unload/sleep/wake acts on the base model's shared engine.
+- `/v1/models` adapter rows (Basalt 0.12.0+): carry `"parent": "<base_alias>"` and otherwise share
+  the base model's `status`, `meta.n_ctx`, `kv`, and `asleep` state (`AdaptedService` delegates to
+  its base service). Launcher UI groups and routes adapter rows by `parent`/config `base`.
+- `/metrics` availability during startup (0.12.0+): answers HTTP `503` while the server is still
+  starting (Basalt #4432). `ManagedInstance.refresh()` catches `metrics()` exceptions and leaves
+  `snap.metrics` empty until the next poll succeeds; it never marks the instance stopped on a
+  `/metrics` 503 as long as `/health` reports `service == "basalt"`.
+- `POST /v1/completions/stream` (0.12.0+): NDJSON streaming-input session whose first body line is
+  the request object (as `/v1/completions`, less `prompt`) and following lines are input pieces.
+  Basalt Launcher's Prompt Lab uses `POST /v1/chat/completions` SSE and does not call this route.
 - `POST /sleep` / `POST /wake`: `{}` or `{"model": name}`. `/sleep` may return `501 unsupported`
   on Windows; `/wake` `{}` also resumes a paused server. Use `idle-unload` or `/v1/unload` when
   sleep is unsupported.
@@ -106,7 +129,11 @@ Additional rules:
 ## 5. Model metadata and family matching
 
 - `ModelFamilyCatalog` reads `docs/models/models.json` and maps architecture ids from
-  `docs/models/index.md` inside the selected Basalt root.
+  `docs/models/index.md` inside the selected Basalt root. Basalt 0.12.0 lists 15 families
+  (0.11.0 listed 14), adding `Hy4.1-flash` (`arch: hy4flash`, guide `hy41-flash.md`) alongside
+  `Hy4-flash` (same `arch`); pack filename matching (`packs`) keeps them distinct. Basalt 0.12.0
+  release binaries omit `qwen35moe` (Qwen3.6-35B-A3B) even though `models.json` still documents
+  that family for custom source builds (`-DBASALT_MODELS=qwen35moe`).
 - `model_family.py` reads `.basalt` binary headers (`BASALTMF` magic and section table) and
   parses only the `meta` JSON section (`meta.gguf_kv` -> `general.architecture`, block count,
   expert count, native context) using `struct` and file seeks - weights are never loaded.

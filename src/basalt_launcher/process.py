@@ -31,6 +31,7 @@ import psutil
 
 from basalt_launcher import config_io, paths, profiles
 from basalt_launcher.api import BasaltClient
+from basalt_launcher.flags_catalog import normalize_adapter_paths
 from basalt_launcher.types import (
     ActionResult,
     ApiError,
@@ -266,7 +267,21 @@ def _safe_component(value: str) -> str:
     return cleaned[:80]
 
 
-def _normalize_model_paths(cfg: dict[str, Any], base_dir: Path) -> None:
+def _normalize_config_paths(cfg: dict[str, Any], base_dir: Path) -> None:
+    """Resolve config-relative paths (model, adapter files, image-dir, tokenizer) against base_dir.
+
+    Required because instances run with a copied config under data/instances/<id>/ while
+    Basalt resolves these keys relative to the config file's own directory.
+    """
+    for section in ("server",):
+        blk = cfg.get(section)
+        if isinstance(blk, dict):
+            for pkey in ("image-dir", "tokenizer"):
+                pv = blk.get(pkey)
+                if isinstance(pv, str) and pv.strip():
+                    p = Path(os.path.expanduser(pv.strip()))
+                    if not p.is_absolute():
+                        blk[pkey] = str((base_dir / p).resolve())
     models = cfg.get("models")
     if not isinstance(models, list):
         return
@@ -274,9 +289,24 @@ def _normalize_model_paths(cfg: dict[str, Any], base_dir: Path) -> None:
         if not isinstance(entry, dict):
             continue
         model = entry.get("model")
-        if isinstance(model, str) and model and not os.path.isabs(model):
-            if not model.startswith(("http://", "https://", "hf:")):
-                entry["model"] = str((base_dir / model).resolve())
+        if isinstance(model, str) and model.strip() and not model.startswith(("http://", "https://", "hf:")):
+            raw_m = model.strip()
+            p = Path(os.path.expanduser(raw_m))
+            if not p.is_absolute():
+                entry["model"] = str((base_dir / p).resolve())
+            elif str(p) != raw_m:
+                entry["model"] = str(p)
+        if "adapter" in entry and entry["adapter"] is not None:
+            entry["adapter"] = normalize_adapter_paths(entry["adapter"], base_dir)
+        for pkey in ("image-dir", "tokenizer"):
+            pv = entry.get(pkey)
+            if isinstance(pv, str) and pv.strip():
+                p = Path(os.path.expanduser(pv.strip()))
+                if not p.is_absolute():
+                    entry[pkey] = str((base_dir / p).resolve())
+
+
+_normalize_model_paths = _normalize_config_paths
 
 
 def _protected_pids() -> set[int]:
@@ -549,8 +579,10 @@ class ManagedInstance:
 
         try:
             if profile is not None:
-                if profile.basalt_root:
+                if profile.basalt_root and Path(profile.basalt_root).is_dir():
                     info.root = str(profile.basalt_root)
+                elif not Path(info.root).is_dir() and Path(self.root).is_dir():
+                    info.root = str(self.root)
                 info.profile_id = profile.id
                 self._profile_name_cache = profile.name
                 if port_override is None:
@@ -589,6 +621,10 @@ class ManagedInstance:
                     if info.config_path
                     else Path(info.root) / "basalt_config.json"
                 )
+                if not src_cfg.is_file():
+                    fallback_cfg = Path(info.root) / "basalt_config.json"
+                    if fallback_cfg.is_file():
+                        src_cfg = fallback_cfg
                 raw_cfg = _read_jsonc_dict(src_cfg) if src_cfg.is_file() else {}
                 cfg = copy.deepcopy(raw_cfg) if raw_cfg else {"version": 2, "models": []}
                 server = cfg.setdefault("server", {})
@@ -1206,7 +1242,7 @@ class InstanceSupervisor:
             inst_cfg = inst_dir / "basalt_config.json"
 
             if profile is not None:
-                if profile.basalt_root:
+                if profile.basalt_root and Path(profile.basalt_root).is_dir():
                     root = str(profile.basalt_root)
                 profile_id = profile.id
                 chosen_port = int(port or profile.port)
