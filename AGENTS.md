@@ -376,6 +376,10 @@ Optional environment variables for full local coverage:
 
 ## 9. Release process (version always tracks Basalt)
 
+- **Push vs release**: pushing commits to `main` (even when `pyproject.toml` version is ahead of the
+  latest published release, or local `main` was bumped for Basalt 0.12.0) does NOT create tags,
+  GitHub Releases, or release assets. Only tag and publish a GitHub Release when the user explicitly
+  asks for a release. Never move an already-published tag.
 - **Version rule**: Basalt Launcher releases use the **same version number as Basalt** for every
   release. Tag is `vX.Y.Z` (same as Basalt's tag), release title is `Basalt Launcher X.Y.Z`
   (mirrors Basalt's `Basalt X.Y.Z`), and `pyproject.toml` `version` plus `src/basalt_launcher/__init__.py`

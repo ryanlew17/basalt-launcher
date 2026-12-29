@@ -25,8 +25,13 @@ htmlcov/
 .env.*
 !.env.example
 
-# Logs and OS metadata
+# Basalt config backups written beside edited configs (e.g. basalt_config.prev.json)
+*.prev.json
+
+# Logs and OS / editor metadata
 *.log
 Thumbs.db
 desktop.ini
 .DS_Store
+.idea/
+.vscode/

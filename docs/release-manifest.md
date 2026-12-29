@@ -111,6 +111,12 @@ gh api repos/ryanlew17/basalt-launcher/releases/tags/v0.12.0 --jq '.assets[] | {
 sha256sum basalt-launcher-v0.12.0-linux-x64.tar.gz   # Windows PowerShell: Get-FileHash <file> -Algorithm SHA256
 ```
 
+### Scope reminder: routine `main` pushes
+
+Pushing commits to `main` for review or everyday use (for example after bumping `pyproject.toml` to
+track a new Basalt release) is separate from publishing a release. Do not create or push a tag `vX.Y.Z`,
+and do not run `gh release create`, until a release is explicitly requested.
+
 ## 4. Repeatable release runbook
 
 Follow this exact sequence for every release (`X.Y.Z` is the Basalt version being matched).

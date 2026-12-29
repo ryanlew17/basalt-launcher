@@ -126,6 +126,24 @@ Additional rules:
     return a **new private client owned by the caller**. Close it in `finally`. Use private
     clients for every background worker action, control call, and SSE stream.
 
+## 4a. FFmpeg video loading and PATH contract (Windows)
+
+- Basalt's engine loads FFmpeg **shared libraries** at runtime (`avformat-63.dll` for FFmpeg 9,
+  `avformat-62.dll` for FFmpeg 8, `avformat-61.dll` for 7, `avformat-60.dll` for 6, plus matching
+  `avcodec`/`avutil`/`swscale`/`swresample` DLLs), searching beside `basalt.exe` or in `PATH`
+  directories (not the current working directory). It does NOT use `ffmpeg.exe`.
+- Static `ffmpeg.exe` builds (such as `gyan.dev` `full_build` with `--enable-static`) make
+  `ffmpeg -version` work on `PATH` but ship zero DLLs, so `basalt doctor` reports video input
+  off with `(tried avformat-63.dll, avformat-62.dll, avformat-61.dll, avformat-60.dll)`. A
+  `full_build-shared` (gyan.dev) or `win64-gpl-shared` (BtbN) build supplies the DLLs.
+- The launcher never overrides or strips `PATH` for Basalt child processes (`doctor`, `config
+  check`, `serve`) or `--gpu-plan` runs - subprocesses inherit the launcher's environment, which
+  includes the system/user `PATH`. Placing the FFmpeg shared DLLs beside `basalt.exe` works
+  regardless of `PATH` (verified with `PATH` containing only `C:/Windows/System32`).
+- On `/v1/models` rows, `architecture.input_modalities` includes `"video"` and
+  `row["basalt"]["video"]` is `true` only when FFmpeg shared libraries loaded AND the model entry
+  enables vision. Muse Glimmer 1.5 reads video only with `vision: "dynamic"` (`docs/running.md`).
+
 ## 5. Model metadata and family matching
 
 - `ModelFamilyCatalog` reads `docs/models/models.json` and maps architecture ids from
