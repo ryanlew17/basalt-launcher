@@ -257,8 +257,6 @@ class AddModelModal(ModalScreen[dict[str, Any] | None]):
         self._last_meta: Any = None
         self._detected_family_id = ""
         self._detected_arch = ""
-        self._auto_kv: str = ""
-        self._auto_ctx: Any = None
         self._kv_values: list[str] = list(COMMON_KVS)
         initial_kv = str(self._default_values.get("kv") or "")
         if initial_kv and initial_kv not in self._kv_values:
@@ -311,7 +309,7 @@ class AddModelModal(ModalScreen[dict[str, Any] | None]):
         init_ctx = self._default_values.get("max-context")
         init_ctx_str = "" if init_ctx in (None, "") else str(init_ctx)
         init_kv = str(self._default_values.get("kv") or "") or Select.NULL
-        init_gpu = str(self._default_values.get("gpu") or "0")
+        init_gpu = str(self._default_values.get("gpu") or "")
         vision_val = str(self._default_values.get("vision") or "") or Select.NULL
 
         with Vertical(classes="modal-dialog tall-dialog", id="wiz-dialog"):
@@ -347,9 +345,9 @@ class AddModelModal(ModalScreen[dict[str, Any] | None]):
                 )
                 yield Static("Max context (whole number or blank for pack default)", classes="wiz-label", markup=False)
                 yield Input(value=init_ctx_str, placeholder="Pack default", id="wiz-context")
-                yield Static("GPU (default 0) and optional vision override", classes="wiz-label", markup=False)
+                yield Static("GPU (optional, blank = Basalt default) and optional vision override", classes="wiz-label", markup=False)
                 with Horizontal(id="wiz-gpu-row"):
-                    yield Input(value=init_gpu, id="wiz-gpu", placeholder="0")
+                    yield Input(value=init_gpu, id="wiz-gpu", placeholder="default")
                     yield Select(
                         [("dynamic", "dynamic"), ("cpu", "cpu")],
                         value=vision_val,
@@ -529,7 +527,6 @@ class AddModelModal(ModalScreen[dict[str, Any] | None]):
     def _compute_inspect(self, path_str: str) -> tuple[Any, dict[str, Any]]:
         cat = self._get_catalog()
         meta: Any = None
-        defaults: dict[str, Any] = {}
         if cat is not None:
             try:
                 meta = cat.inspect_model(path_str)
@@ -538,15 +535,7 @@ class AddModelModal(ModalScreen[dict[str, Any] | None]):
         if meta is None:
             p = Path(path_str)
             meta = ModelMeta(path=path_str, exists=p.is_file())
-        fid = str(getattr(meta, "family_id", "") or "")
-        if fid and cat is not None:
-            try:
-                raw_def = cat.default_recipe_overrides(fid)
-                if isinstance(raw_def, dict):
-                    defaults = dict(raw_def)
-            except Exception:
-                defaults = {}
-        return meta, defaults
+        return meta, {}
 
     def _inspect_async(self, raw_path: str, force: bool = False) -> None:
         path_str = _clean_model_input(raw_path)
@@ -602,26 +591,6 @@ class AddModelModal(ModalScreen[dict[str, Any] | None]):
                 rec_kvs = []
         self._ensure_kv_options(rec_kvs)
 
-        kv_default = str(defaults.get("kv") or (rec_kvs[0] if rec_kvs else "") or "")
-        sel_kv = self.query_one("#wiz-kv", Select)
-        cur_kv = sel_kv.value
-        cur_kv_str = "" if cur_kv is Select.NULL else str(cur_kv)
-        if kv_default:
-            if not cur_kv_str or cur_kv_str == self._auto_kv:
-                if kv_default not in self._kv_values:
-                    self._kv_values.insert(0, kv_default)
-                    sel_kv.set_options([(k, k) for k in self._kv_values])
-                sel_kv.value = kv_default
-            self._auto_kv = kv_default
-
-        ctx_default = defaults.get("max-context")
-        if isinstance(ctx_default, int) and not isinstance(ctx_default, bool) and ctx_default > 0:
-            inp_ctx = self.query_one("#wiz-context", Input)
-            cur_ctx = inp_ctx.value.strip()
-            if not cur_ctx or (self._auto_ctx is not None and cur_ctx == str(self._auto_ctx)):
-                inp_ctx.value = str(ctx_default)
-            self._auto_ctx = ctx_default
-
         if not self._alias_manually_edited:
             base = _suggest_alias(path_str)
             cand = base
@@ -636,7 +605,7 @@ class AddModelModal(ModalScreen[dict[str, Any] | None]):
 
         layers = getattr(meta, "layers", None)
         experts = getattr(meta, "experts", None)
-        ctx_len = getattr(meta, "context_length", None) or defaults.get("max-context") or "-"
+        ctx_len = getattr(meta, "context_length", None) or "-"
         if layers and experts:
             shape = f"{layers}x{experts}"
         elif layers:
@@ -783,10 +752,10 @@ class GpuPlanModal(ModalScreen[dict[str, Any] | None]):
         self,
         model_path: str | Path = "",
         root: str | Path = "",
-        default_kv: str = "int8",
+        default_kv: str = "",
         default_context: int | None = None,
         *,
-        gpu: str = "0",
+        gpu: str = "",
         gpu_mode: str = "",
         loaded_hint: bool = False,
         kv_options: Any = (),
@@ -797,12 +766,12 @@ class GpuPlanModal(ModalScreen[dict[str, Any] | None]):
         self.styles.align_vertical = "middle"
         self.model_path = str(model_path or "")
         self.root = str(root or "")
-        self.default_kv = str(default_kv or "int8")
+        self.default_kv = str(default_kv or "")
         self.default_context = default_context
-        self.gpu_default = str(gpu or "0")
+        self.gpu_default = str(gpu or "")
         self.gpu_mode = str(gpu_mode or "")
         self.loaded_hint = bool(loaded_hint)
-        self.kv_choices = _dedup([self.default_kv] + list(kv_options or ()) + COMMON_KVS)
+        self.kv_choices = _dedup([x for x in ([self.default_kv] + list(kv_options or ()) + COMMON_KVS) if x])
         self.result_text = ""
         self._planning = False
         self._closed = False
@@ -816,12 +785,12 @@ class GpuPlanModal(ModalScreen[dict[str, Any] | None]):
         with Vertical(classes="modal-dialog tall-dialog", id="plan-dialog"):
             yield Static(f"GPU Plan - {Path(self.model_path).name or 'model'}", classes="modal-title", markup=False)
             with Horizontal(id="plan-controls"):
-                yield Input(value=self.gpu_default, placeholder="GPU", id="plan-gpu")
+                yield Input(value=self.gpu_default, placeholder="GPU (default)", id="plan-gpu")
                 yield Select(
                     [(k, k) for k in self.kv_choices],
                     value=self.default_kv if self.default_kv in self.kv_choices else Select.NULL,
                     allow_blank=True,
-                    prompt="KV format",
+                    prompt="KV format (default)",
                     id="plan-kv",
                 )
                 yield Input(value=ctx_init, placeholder="Max context", id="plan-context")
@@ -861,7 +830,7 @@ class GpuPlanModal(ModalScreen[dict[str, Any] | None]):
     def run_plan(self) -> None:
         if self._planning:
             return
-        gpu = self.query_one("#plan-gpu", Input).value.strip() or "0"
+        gpu = self.query_one("#plan-gpu", Input).value.strip()
         kv_sel = self.query_one("#plan-kv", Select).value
         kv = "" if kv_sel is Select.NULL else str(kv_sel or "").strip()
         ctx_raw = self.query_one("#plan-context", Input).value.strip()
@@ -887,7 +856,7 @@ class GpuPlanModal(ModalScreen[dict[str, Any] | None]):
                 res = run_gpu_plan(
                     model_path,
                     root,
-                    gpu=gpu,
+                    gpu=gpu or None,
                     kv=kv or None,
                     max_context=max_ctx,
                     gpu_mode=gpu_mode or None,
@@ -1627,7 +1596,9 @@ class ModelsView(Widget):
         if gpu_val in (None, "") and row:
             basalt = row.get("basalt") if isinstance(row.get("basalt"), dict) else {}
             gpu_val = row.get("gpu") or basalt.get("gpu")
-        gpu_str = str(gpu_val if gpu_val not in (None, "") else "0")
+            if gpu_val in (None, "") and isinstance(basalt.get("gpu_ids"), list) and basalt["gpu_ids"]:
+                gpu_val = ",".join(str(x) for x in basalt["gpu_ids"])
+        gpu_str = str(gpu_val) if gpu_val not in (None, "") else "default"
         if not fam_name:
             fam_name = str(_meta_get(meta, "meta_name", "") or "")
         return {
@@ -1780,7 +1751,7 @@ class ModelsView(Widget):
             elif mode == "gpu":
                 groups: dict[str, list[dict[str, Any]]] = {}
                 for it in visible:
-                    groups.setdefault(str(it.get("gpu") or "0"), []).append(it)
+                    groups.setdefault(str(it.get("gpu") or "default"), []).append(it)
                 for g in sorted(groups.keys(), key=lambda s: (0, int(s)) if s.isdigit() else (1, s)):
                     gnode = tree.root.add(g, data=f"gpu:{g}", expand=True)
                     for it in groups[g]:
@@ -2006,6 +1977,9 @@ class ModelsView(Widget):
             err_s = err_val if isinstance(err_val, str) else json.dumps(err_val, ensure_ascii=True)
             lines.append(("Failure reason", str(err_s), C_ERR))
         lines.append(("Context length", str(ctx_len), C_VALUE))
+        basalt_live = live.get("basalt") if isinstance(live.get("basalt"), dict) else {}
+        if basalt_live.get("kv"):
+            lines.append(("Active KV (live)", str(basalt_live["kv"]), C_OK))
         if it.get("is_adapter"):
             b_it = next(
                 (x for x in self._items if not x.get("is_adapter") and str(x.get("alias") or "") == str(it.get("base_alias") or "")),
@@ -2489,11 +2463,13 @@ class ModelsView(Widget):
         if not model or not alias:
             self._notify("Add model cancelled: model and alias required")
             return
-        overrides = dict(values.get("overrides") or {})
-        if not overrides:
-            for k, v in values.items():
-                if k not in ("model", "alias", "family_id", "arch") and v is not None:
-                    overrides[k] = v
+        if isinstance(values.get("overrides"), dict):
+            overrides = dict(values["overrides"])
+        else:
+            overrides = {
+                k: v for k, v in values.items()
+                if k not in ("model", "alias", "family_id", "arch", "overrides") and v is not None
+            }
         new_entry: dict[str, Any] = {"model": model, "alias": alias}
         new_entry.update(overrides)
         cfg_path = self._config_path()
@@ -2589,13 +2565,8 @@ class ModelsView(Widget):
         fid = str(it.get("family_id") or "")
         arch = str(it.get("arch") or "")
         cat = self._family_catalog()
-        defs: dict[str, Any] = {}
         rec_kvs: list[str] = []
         if cat is not None and fid:
-            try:
-                defs = dict(cat.default_recipe_overrides(fid) or {})
-            except Exception:
-                defs = {}
             try:
                 fam = cat.get_family(fid)
                 if fam is not None:
@@ -2606,8 +2577,8 @@ class ModelsView(Widget):
         live_kv = live.get("kv") if isinstance(live.get("kv"), dict) else {}
         sup_kvs = live_kv.get("supported") if isinstance(live_kv.get("supported"), list) else []
         kv_opts = _dedup(rec_kvs + list(sup_kvs) + [str(base_ov.get("kv") or "")] + COMMON_KVS)
-        ov_src = ({**defs, **base_ov} if not in_cfg else base_ov)
-        mr_val = ov_src.get("max-running") if "max-running" in ov_src else (None if in_cfg else 1)
+        ov_src = base_ov
+        mr_val = ov_src.get("max-running") if "max-running" in ov_src else None
         reason_info = live.get("reasoning") if isinstance(live.get("reasoning"), dict) else {}
         sup_eff = reason_info.get("supported_efforts") if isinstance(reason_info.get("supported_efforts"), list) else []
         eff_placeholder = f"Supported: {', '.join(str(e) for e in sup_eff)}" if sup_eff else "e.g. none, low, medium, high, xhigh"
@@ -2617,7 +2588,7 @@ class ModelsView(Widget):
             FormField("alias", "Alias", value=init_alias, kind="text"),
             FormField("kv", "KV format (unset = pack default)", value=str(ov_src.get("kv") or ""), kind="select", options=[("(pack default)", "")] + [(k, k) for k in kv_opts]),
             FormField("max-context", "Max context (int, blank = unset)", value=ov_src.get("max-context"), kind="int"),
-            FormField("gpu", "GPU (e.g. 0 or 0,1)", value=str(ov_src.get("gpu") if ov_src.get("gpu") is not None else "0"), kind="text"),
+            FormField("gpu", "GPU (e.g. 0 or 0,1; blank = Basalt default)", value=str(ov_src.get("gpu") or ""), kind="text"),
             FormField("gpu-mode", "GPU mode (blank = unset)", value=str(ov_src.get("gpu-mode") or ""), kind="select", options=[("(unset)", "")] + [(m, m) for m in ("peer", "split", "pool", "tensor")]),
             FormField("max-running", "Max running (int, blank = unset)", value=mr_val, kind="int"),
             FormField("reasoning-effort", "Reasoning effort (blank = default)", value=str(ov_src.get("reasoning-effort") or ""), kind="text", placeholder=eff_placeholder),
@@ -2984,7 +2955,7 @@ class ModelsView(Widget):
             it["overrides"] = {k: v for k, v in saved_entry.items() if k not in ("model", "alias")}
             if saved_entry.get("alias"):
                 it["alias"] = str(saved_entry["alias"])
-            it["gpu"] = str(saved_entry.get("gpu") or it.get("gpu") or "0")
+            it["gpu"] = str(saved_entry.get("gpu") or it.get("gpu") or "default")
             self._selected_key = it["key"]
             self._selected_alias = it["alias"]
         alias = str(saved_entry.get("alias") or "model")
@@ -3095,22 +3066,19 @@ class ModelsView(Widget):
             return
         entry = dict(it.get("entry") or {})
         fid = str(it.get("family_id") or "")
-        rec_kv = ""
-        rec_ctx = 0
+        rec_kvs: list[str] = []
         cat = self._family_catalog()
         if cat is not None and fid:
             try:
                 fam = cat.get_family(fid)
                 if fam is not None:
-                    rk = getattr(fam, "recommend_kv", ()) or ()
-                    rec_kv = str(rk[0]) if rk else ""
-                    rec_ctx = int(getattr(fam, "recommend_context", 0) or 0)
+                    rec_kvs = [str(k) for k in (getattr(fam, "recommend_kv", ()) or ()) if k]
             except Exception:
                 pass
-        default_kv = str(entry.get("kv") or rec_kv or "int8")
-        default_ctx = entry.get("max-context") or rec_ctx or it.get("context_length") or None
+        default_kv = str(entry.get("kv") or "")
+        raw_ctx = entry.get("max-context")
         try:
-            default_ctx = int(default_ctx) if default_ctx is not None else None
+            default_ctx = int(raw_ctx) if raw_ctx not in (None, "") else None
         except (TypeError, ValueError):
             default_ctx = None
         loaded_hint = any(x.get("state") == "loaded" for x in self._items)
@@ -3119,8 +3087,9 @@ class ModelsView(Widget):
             self.app.root,
             default_kv=default_kv,
             default_context=default_ctx,
-            gpu=str(it.get("gpu") or "0"),
+            gpu=str(entry.get("gpu") or ""),
             loaded_hint=loaded_hint,
+            kv_options=rec_kvs,
         )
         ikey = str(it["key"])
         self.app.push_screen(modal, lambda vals: self._on_gpu_plan_done(vals, ikey))

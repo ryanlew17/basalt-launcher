@@ -169,6 +169,22 @@ source code, comments, docstrings, string literals, test names, docs, `.bat`, `.
   - When instance configs are copied into `data/instances/<id>/`, `_normalize_config_paths`
     resolves relative `model`, `adapter` files, `image-dir`, and `tokenizer` against the source
     config directory. Profile `basalt_root` overrides instance root only if that directory exists.
+- **Never invent model parameter defaults** (explicit user rule for minimal configs):
+  - When `gpu`, `kv`, `max-context`, `spec`/`mtp-*`, or `resident-experts` are absent from a
+    profile/config, never inject them into generated configs, model entries, Add/Edit forms,
+    `validate_profile` placement logic, or `--gpu-plan` commands. Basalt's own per-model/pack
+    defaults apply (note `flags.toml` `flag.default` for `spec` is `0` on the CLI, but the server
+    applies model defaults such as `16` on Muse Glimmer 1.5 30B; `kv` default comes from the
+    pack/model (`fp16` on Muse Glimmer 1.5); `resident-experts` is auto-on only with a profile).
+  - `ModelFamilyCatalog.default_recipe_overrides()` intentionally returns `{}`. `FamilyInfo`
+    `recommend_kv`/`recommend_context` are reference hints for option lists only, never
+    auto-selected into `overrides`. `ProfileStore._seed_builtins()` seeds only a faithful
+    `imported-current-config` mirror (no hardcoded `spec`/`kv`/`vram-reserve` variant profiles).
+  - `run_gpu_plan` / `build_gpu_plan_command` omit `--gpu`, `--kv`, `--max-context` when unset.
+    Raw `basalt --model ... --serve` CLI takes `--vision` as a boolean switch (`--vision dynamic`
+    is only valid in JSON config `vision` or on the Python server CLI, not on raw engine CLI).
+  - `_on_add_model_done`: when `values` contains a `"overrides"` dict, use it verbatim even when
+    `{}` (never run a flat-dict fallback that would insert an `"overrides"` key into `models[i]`).
 - Always sanitize exception strings with `clean_error_message` before showing them in toasts or
   single-line status labels (Windows error strings can contain localized non-ASCII text and CRLF).
 
@@ -209,7 +225,9 @@ source code, comments, docstrings, string literals, test names, docs, `.bat`, `.
   (returns 404). Prompt Lab always sends `x-client-request-id` and `session_id`; Requests view
   only calls it when parsed request input has `session_id`.
 - `/v1/models` `kv.default` is the pack default KV, not necessarily active KV. Get active KV from
-  entry/profile override, `engine.kv`, or startup log.
+  `row["basalt"]["kv"]` (populated from `svc.card["kv"]`, the resolved `--kv` engine arg Basalt's own
+  Console displays), entry/profile override, `engine.kv`, or startup log. GPU card indices on live
+  rows are in `row["basalt"]["gpu_ids"]` (a list), not `basalt.gpu`.
 - `/v1/models` adapter rows (Basalt 0.12.0+) carry `parent` (base alias) and share base `status`,
   `kv`, and `meta` (`AdaptedService` delegates to base). Match adapter config items to live rows by
   `alias` (never by base model path, which would steal the base row), and target `base_alias` for

@@ -493,7 +493,7 @@ def test_add_model_button_always_opens_wizard_and_writes_backup(tmp_path: Path) 
             )
             assert pilot.app.screen is modal
 
-            # Valid submit: alias manually set stays manual; defaults fill kv/context.
+            # Valid submit: alias manually set stays manual; kv/context/gpu left unset for model defaults.
             modal.query_one("#wiz-model", Input).value = f'"{muse_file}"'
             modal.query_one("#wiz-alias", Input).value = "muse-added"
             await pilot.click("#wiz-inspect")
@@ -508,9 +508,9 @@ def test_add_model_button_always_opens_wizard_and_writes_backup(tmp_path: Path) 
             added = next(e for e in data["models"] if e.get("alias") == "muse-added")
             assert Path(added["model"]).name == "Muse.basalt"
             assert Path(added["model"]).is_absolute()
-            assert added["kv"] == "int8"
-            assert added["max-context"] == 131072
-            assert added["gpu"] == "0"
+            assert "kv" not in added
+            assert "max-context" not in added
+            assert "gpu" not in added
             assert data["server"]["port"] == 18080
             assert data["engine"] == {"resident-experts": True}
             assert await settle(pilot, lambda: any(it.get("alias") == "muse-added" for it in view._items))
@@ -901,7 +901,7 @@ def test_add_wizard_minimal_path_only_submit_and_bad_context(tmp_path: Path) -> 
             data = json.loads(cfg_path.read_text(encoding="ascii"))
             added = data["models"][-1]
             assert added["alias"] == "muse"
-            assert added["kv"] == "int8"
+            assert "kv" not in added
             assert added["max-context"] == 131072
             assert Path(added["model"]).name == "Muse.basalt"
         ctx.close()

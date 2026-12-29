@@ -46,20 +46,23 @@ def parse_gpu_plan_output(stdout: str) -> dict | None:
 def build_gpu_plan_command(
     model_path: Path | str,
     root: Path | str,
-    gpu: str = "0",
+    gpu: str | None = None,
     kv: str | None = None,
     max_context: int | None = None,
     gpu_mode: str | None = None,
     extra_args: Sequence[str] | None = None,
 ) -> list[str]:
-    """Build [basalt_bin, "--model", abs_model, "--serve", "--gpu", gpu, ... , "--gpu-plan"].
+    """Build [basalt_bin, "--model", abs_model, "--serve", ..., "--gpu-plan"].
 
-    Always absolute model path; omit optional flags when None/empty; extra_args appended
-    before the final "--gpu-plan" flag (avoid duplicate "--gpu-plan" if caller passes it).
+    Always absolute model path; omit optional flags (including --gpu) when None/empty
+    so Basalt's own defaults apply; extra_args appended before the final "--gpu-plan"
+    flag (avoid duplicate "--gpu-plan" if caller passes it).
     """
     exe = str(paths.basalt_executable(root))
     abs_model = str(Path(model_path).expanduser().resolve())
-    cmd = [exe, "--model", abs_model, "--serve", "--gpu", str(gpu)]
+    cmd = [exe, "--model", abs_model, "--serve"]
+    if gpu is not None and str(gpu).strip():
+        cmd += ["--gpu", str(gpu).strip()]
     if kv:
         cmd += ["--kv", str(kv)]
     if max_context is not None and max_context != "":
@@ -78,7 +81,7 @@ def build_gpu_plan_command(
 def run_gpu_plan(
     model_path: Path | str,
     root: Path | str,
-    gpu: str = "0",
+    gpu: str | None = None,
     kv: str | None = None,
     max_context: int | None = None,
     gpu_mode: str | None = None,

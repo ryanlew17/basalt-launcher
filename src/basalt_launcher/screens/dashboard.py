@@ -1232,6 +1232,10 @@ class DashboardView(Widget):
                     return str(entry["kv"])
         if self._engine_cfg.get("kv"):
             return str(self._engine_cfg["kv"])
+        for m in models or []:
+            basalt_blk = m.get("basalt") if isinstance(m, dict) and isinstance(m.get("basalt"), dict) else {}
+            if basalt_blk.get("kv"):
+                return str(basalt_blk["kv"])
         if self._snapshot and isinstance(self._snapshot.metrics, dict):
             ekv = (self._snapshot.metrics.get("engine") or {}).get("kv_format")
             if ekv:

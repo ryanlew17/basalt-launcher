@@ -476,21 +476,13 @@ class ModelFamilyCatalog:
         return result
 
     def default_recipe_overrides(self, family_id: str, arch: str = "") -> dict[str, Any]:
-        """Return default per-model overrides: recommend.kv[0] as kv (if any) and max-context
-        (recommend.context clamped to >0 and <= max_context when max_context > 0)."""
-        fam = self.get_family(family_id)
-        if fam is None:
-            return {}
-        out: dict[str, Any] = {}
-        if fam.recommend_kv and fam.recommend_kv[0]:
-            out["kv"] = fam.recommend_kv[0]
-        ctx = fam.recommend_context
-        if ctx > 0:
-            if fam.max_context > 0:
-                ctx = min(ctx, fam.max_context)
-            if ctx > 0:
-                out["max-context"] = ctx
-        return out
+        """Default per-model recipe overrides: intentionally empty.
+
+        kv, max-context, spec/mtp and gpu are left unset by default so Basalt and the
+        pack's own per-model defaults apply. FamilyInfo.recommend_kv / recommend_context
+        remain available as reference hints (e.g. dropdown option ordering).
+        """
+        return {}
 
     def expert_profiles(self, arch: str, layers: int | None = None, experts: int | None = None) -> list[Path]:
         """List <root>/data/profiles/<arch>-*.prof files, exact <arch>-<layers>x<experts>.prof first."""

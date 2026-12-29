@@ -51,10 +51,11 @@ def test_build_gpu_plan_command_order_and_dedup(tmp_path: Path, monkeypatch: pyt
         "--model",
         str((tmp_path / rel_model).resolve()),
         "--serve",
-        "--gpu",
-        "0",
         "--gpu-plan",
     ]
+    explicit_zero = build_gpu_plan_command(rel_model, root, gpu="0")
+    assert explicit_zero[:4] == minimal[:4] and explicit_zero[4:6] == ["--gpu", "0"] and explicit_zero[6:] == ["--gpu-plan"]
+    assert build_gpu_plan_command(rel_model, root, gpu="") == minimal
 
 
 def test_parse_gpu_plan_output_with_noisy_logs() -> None:

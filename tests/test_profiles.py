@@ -387,16 +387,18 @@ def test_store_seed_once_and_preserve_edits(tmp_path: Path, monkeypatch: pytest.
     first = store.list(seed=True)
     ids = {p.id for p in first}
     assert "imported-current-config" in ids
-    assert "qwen4-35b-a3b-stable-256k" in ids
+    assert ids == {"imported-current-config"}
     assert all(p.builtin for p in first)
 
-    target = store.get("qwen4-35b-a3b-stable-256k")
+    target = store.get("imported-current-config")
     assert target is not None
+    assert target.engine == {"resident-experts": True}
+    assert target.models[0].overrides == {"gpu": "0"}
     target.description = "User customized description"
     store.save(target)
 
     second = store.list(seed=True)
-    again = store.get("qwen4-35b-a3b-stable-256k")
+    again = store.get("imported-current-config")
     assert again is not None
     assert again.description == "User customized description"
     assert len(second) == len(first)

@@ -146,7 +146,7 @@ def test_catalog_loading_and_matching(basalt_root: Path, tmp_path: Path) -> None
     assert cat.match_family(ModelMeta(path="x", arch="unknownarch", layers=10)) == "unknownarch"
     assert cat.match_family(ModelMeta(path="x", arch="")) == ""
 
-    assert cat.default_recipe_overrides("Qwen4-35B-A3B") == {"kv": "int8", "max-context": 262144}
+    assert q4.recommend_kv and cat.default_recipe_overrides("Qwen4-35B-A3B") == {}
     assert cat.default_recipe_overrides("does-not-exist") == {}
     g = cat.guide_path("Qwen4-35B-A3B")
     assert g is not None and g.is_file()

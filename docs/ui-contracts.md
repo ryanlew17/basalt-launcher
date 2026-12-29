@@ -148,7 +148,10 @@ Shared widgets and modals:
 - `/v1/models` rows: `id` (alias), `status` (`{"value": "loaded"|"loading"|"unloaded"|"failed"|"starting"}`
   + optional `"error"`), `asleep` (bool), `context_length` (0 or absent while unloaded!), `meta.n_ctx`,
   `kv` (`{"supported": [...], "default": "fp16"}` - NOTE: `default` is the PACK DEFAULT KV, NOT the active KV!
-  Active KV comes from profile/config entry `kv` override, `engine.kv`, or startup log `kv=int8`), `reasoning`
+  Active KV comes from `row["basalt"]["kv"]` (`svc.card["kv"]`, resolved `--kv` arg; present even before
+  first generation on 0.12.0), profile/config entry `kv` override, `engine.kv`, or startup log `kv=int8`.
+  Live `row["basalt"]` fields are `gpus` (count), `gpu_ids` (list of card indices), `kv` (active), `slots`,
+  and `video` (false when FFmpeg is absent), `reasoning`
   (`{"supported_efforts": [...], "default_effort": ...}`), `architecture.input_modalities`, `parked_mib`,
   `running`, `queued`. Do NOT display `kv.default` as if it were the active KV.
   On Basalt 0.12.0+ adapter entries add `"parent": "<base model id>"` and mirror the base engine's

@@ -277,8 +277,8 @@ def validate_profile(
       -> error (obvious mismatch only); gpu-mode must be peer/split/tensor/pool when set.
     - max-loaded-models (profile.server.get("max-loaded-models", 1)): when > 1 verify that
       at least max-loaded-models recipes have pairwise disjoint card sets (card set from
-      gpu override or profile.engine.get("gpu", "0"), plus numbered vision override card;
-      "all" or unparseable gpu -> treated as colliding with any other set). Also error when
+      explicit gpu override or profile.engine["gpu"] (None when unset), plus numbered vision
+      override card; "all"/unset/unparseable gpu -> colliding with any other set). Also error when
       max-loaded-models exceeds model count. Error names overlapping GPUs and suggests
       max-loaded-models=1 swap mode or separate GPUs.
     - model-cache-mib truthy: error on win32/nt; also error if len(models) < 2.
@@ -380,7 +380,7 @@ def validate_profile(
                 f"model '{label}': '{bad_key}' is not allowed in config files; use --api-key on CLI"
             )
 
-        gpu_val = ov.get("gpu", engine_cfg.get("gpu", "0"))
+        gpu_val = ov.get("gpu", engine_cfg.get("gpu"))
         gpu_str = str(gpu_val if gpu_val is not None else "").strip()
         gm_val = ov.get("gpu-mode", engine_cfg.get("gpu-mode"))
         gm_str = str(gm_val).strip() if gm_val is not None else ""
@@ -416,7 +416,7 @@ def validate_profile(
             gpu_descs: list[str] = []
             for recipe in recipes:
                 ov = recipe.overrides or {}
-                gv = ov.get("gpu", engine_cfg.get("gpu", "0"))
+                gv = ov.get("gpu", engine_cfg.get("gpu"))
                 cs = _card_set(gv)
                 vision = ov.get("vision")
                 if cs is not None and vision is not None:
@@ -516,8 +516,9 @@ class ProfileStore:
 
     def list(self, seed: bool = True) -> list[EnvironmentProfile]:
         """Return profiles sorted by (not builtin, name.lower()). If seed and directory has
-        no *.json files yet and seed=True, create builtin starter profiles from current config
-        if available (otherwise a generic multi-model swap template)."""
+        no *.json files yet and seed=True, create one builtin profile mirroring current
+        basalt_config.json as-is if available (otherwise a generic multi-model swap template),
+        without inventing hardcoded gpu/kv/spec/resident-experts defaults."""
         if seed and not any(self.directory.glob("*.json")):
             self._seed_builtins()
         out: list[EnvironmentProfile] = []
@@ -556,43 +557,6 @@ class ProfileStore:
                     imported = None
         if imported is not None:
             self.save(imported)
-            if imported.models:
-                variants = [
-                    (
-                        "qwen4-35b-a3b-stable-256k",
-                        "Stable 256K (recommended)",
-                        "Long-document headroom and balanced speed.",
-                        {"vram-reserve-mib": 1792, "spec": 6},
-                        262144,
-                    ),
-                    (
-                        "qwen4-35b-a3b-speed-256k",
-                        "Speed 256K (sweet spot)",
-                        "Lower VRAM reserve and deeper speculative decoding for throughput.",
-                        {"vram-reserve-mib": 1280, "spec": 8},
-                        262144,
-                    ),
-                    (
-                        "qwen4-long-context-512k",
-                        "Long Context 512K",
-                        "512K context window for very long documents.",
-                        {"vram-reserve-mib": 2048, "spec": 4},
-                        524288,
-                    ),
-                ]
-                for pid, pname, desc, eng, ctx in variants:
-                    vp = EnvironmentProfile.from_dict(imported.to_dict())
-                    vp.id = pid
-                    vp.name = pname
-                    vp.description = desc
-                    vp.engine = dict(eng)
-                    vp.tags = ["builtin"]
-                    vp.builtin = True
-                    for recipe in vp.models:
-                        ov = dict(recipe.overrides or {})
-                        ov["max-context"] = ctx
-                        recipe.overrides = ov
-                    self.save(vp)
             return
 
         template = EnvironmentProfile(

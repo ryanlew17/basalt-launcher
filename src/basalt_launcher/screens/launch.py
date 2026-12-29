@@ -1287,7 +1287,7 @@ class LaunchView(Widget):
             try:
                 catalog = self.app.family_catalog_for(root)
                 families = list(catalog.families())
-                defaults = {f.id: dict(catalog.default_recipe_overrides(f.id)) for f in families}
+                defaults = {f.id: {} for f in families}
             except Exception as exc:
                 self._call_ui(self._notify, f"Could not load families: {clean_error_message(exc)}")
                 return
@@ -1556,7 +1556,7 @@ class LaunchView(Widget):
             gpu = ov.get("gpu", eng.get("gpu"))
             ctx_s = str(ctx) if ctx is not None else "def"
             kv_s = str(kv) if kv is not None else "def"
-            gpu_s = str(gpu) if gpu is not None else "0"
+            gpu_s = str(gpu) if gpu is not None else "def"
             label = r.alias or Path(r.model).name or "model"
             box_lines.append(f"{label}: ctx={ctx_s} kv={kv_s} gpu={gpu_s}")
         if len(prof.models) > 4:

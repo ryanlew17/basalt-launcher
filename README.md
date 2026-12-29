@@ -114,8 +114,10 @@ Basalt applies command-line flags to every model and gives them priority over th
 
 - `server`: pure server options (`host`, `port`, `max-loaded-models`, `lazy`, `mock-engine`, `log-colors`, etc.).
 - `engine`: shared defaults (`MODEL_OPTIONS` and shared engine flags; unknown engine flags are skipped per model here). `adapter` and `base` are **never** written into `engine` (Basalt accepts them only in model entries).
-- `models[i]`: normal entries carry `model`, `alias`, and overrides filtered by `arch`; adapter entries carry `base`, `adapter`, `alias`, and sampling/thinking overrides only.
+- `models[i]`: normal entries carry `model`, `alias`, and overrides filtered by `arch`; adapter entries carry `base`, `adapter`, `alias`, and sampling/thinking overrides only. If your `basalt_config.json` is minimal (models with just `model` and `alias`), it stays that way: the launcher never injects `gpu`, `kv`, `max-context`, `spec`/`mtp-*`, or `resident-experts` defaults into entries or `--gpu-plan`, and Add Model / Edit entry leave them blank unless you explicitly choose a value (recommended KV formats are shown as dropdown choices, not auto-selected).
 - Command line: only process-level flags (`--config`, `--port`, `--python`, `--api-key`) plus explicit `extra_cli` with a warning.
+
+Because Basalt's defaults differ per model family (for example Muse Glimmer 1.5 packs default `kv` to `fp16` and `spec` to `16` with DFlash-2, `resident-experts` only turns on automatically when an expert profile applies, and the STQ pack author recommends `kv: "int8"` on STQ), leaving keys unset lets each pack run with its intended settings. For the Muse Glimmer 1.5 STQ `3.00bpw` pack on a 16 GB Windows card, avoid Linux's `--kv-resident auto`; `kv: "int8"` + `max-context: 131072` + `spec: 16` fits with `vram-reserve-mib: 300`, while `spec: 0` reaches `max-context: 262144` in pure VRAM. Meta's recommended Muse Glimmer 1.5 sampling defaults are `temperature: 1.0`, `top-p: 0.95`, `top-k: 64`.
 
 API keys are never written into config files (Basalt refuses `api-key` there); pass them with `--api-key` or the `BASALT_API_KEY` environment variable. `lazy` and `mock-engine` are written into `server` config because Basalt has no `--no-lazy` switch.
 
@@ -186,10 +188,10 @@ uv run basalt-launcher logs -f --level warn --src eng
 
 # Start, stop, restart
 uv run basalt-launcher start --port 18080 --mock-engine
-uv run basalt-launcher start --profile stable-256k
+uv run basalt-launcher start --profile imported-current-config
 uv run basalt-launcher stop --instance default
 uv run basalt-launcher stop --all
-uv run basalt-launcher restart --profile speed-256k
+uv run basalt-launcher restart --profile imported-current-config
 
 # Profiles and instances
 uv run basalt-launcher profile list --json

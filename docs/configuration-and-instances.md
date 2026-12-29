@@ -17,6 +17,7 @@ Special rules enforced by the launcher:
 - `api-key` is refused in config files by Basalt. Pass API keys via CLI `--api-key` or HTTP `Authorization: Bearer` only.
 - `lazy` and `mock-engine` are `store_true` switches (`action="switch"` -> `argparse.store_true`, not `BooleanOptionalAction`), so Basalt does not accept `--no-lazy`. Launcher writes `lazy` and `mock-engine` into the `server` config block.
 - `engine-bin` is set internally by `basalt serve` and is never passed by the launcher.
+- **Minimal configs stay minimal (no invented model defaults):** when `gpu`, `kv`, `max-context`, `spec`/`mtp-*`, or `resident-experts` are omitted from `basalt_config.json` or a Profile, Basalt Launcher leaves them out everywhere (instance configs, generated environment configs, model entries, `--gpu-plan` CLI flags). It does **not** assume `gpu="0"`, `kv="int8"`, `spec` off/on, or `resident-experts=true`. Basalt then applies its own per-model defaults (from `flags.toml` `doc`): `kv` pack/model default (Muse Glimmer 1.5 pack default is `fp16`, STQ author recommends `int8`), context default `8192` when `--max-context` is unset, `spec` model default (e.g. `16` for Muse Glimmer 1.5 30B, `8` MTP on Qwen4  -  CLI `flag.default` is only `0` for direct engine runs), and `resident-experts` only auto-on when an expert profile exists (dense models like Muse Glimmer have no expert profiles).
 
 ## 2. Architecture-aware parameter filtering
 
@@ -25,7 +26,7 @@ Special rules enforced by the launcher:
 - Layers and experts disambiguate families sharing an architecture (for example `qwen4exp` with 40x256 is Qwen4-35B-A3B, while 48x512 is Qwen3.8-Flash-Next) and match `data/profiles/<arch>-<layers>x<experts>.prof` expert profiles.
 - `FlagCatalog` parses `data/flags.toml` with `tomllib` and checks each flag's `models` allowlist and `except` blocklist against the entry's `arch` (`supports_arch`), as well as its `scope` placement (`model-entry`, `entry`, default, `command-line`) and `doc.where` (`where = "entry only"` on `[engine]` entries like `adapter` means `in_model=True` and `in_engine=False`, so `engine_specs()` never offers them for the global `engine` block).
 - Value validation mirrors Basalt's `option_words` / `adapters.read` converters: `kv-resident` (`type="custom"`) accepts non-negative ints, digit strings, `"host"`, or `"auto"`; `sampling` flags accept numeric strings or numbers (never booleans) and check each sampler's range (`top-k` integer `>= -1`, `temperature >= 0`, etc.); `budget` flags accept whole numbers `>= 0`; `answer-room` accepts `"auto"` or whole numbers `>= 0`. Engine `custom` flags never leak their permissive type into same-named server options (such as `temperature`).
-- Result: the model-entry editor for a Muse-Glimmer model (`museglimmer`) never offers `kv-disk` (a Qwen4-only flag), and the Add Model wizard pre-fills `kv` and `max-context` from that family's official `recommend` values. Sampling and reasoning effort default to unset so the model pack's own defaults apply unless you choose to override them.
+- Result: the model-entry editor for a Muse-Glimmer model (`museglimmer`) never offers `kv-disk` (a Qwen4-only flag). Add Model, Edit entry, and Launch's Add recipe forms leave `kv`, `max-context`, and `gpu` unset by default (recommended KV formats appear only as dropdown options via `FamilyInfo.recommend_kv`; `default_recipe_overrides()` returns `{}`), so entries inherit Basalt and pack defaults unless the user explicitly selects values. Sampling and reasoning effort likewise default to unset so each pack's own defaults apply.
 
 ## 2a. Adapters and control vectors (Basalt 0.12.0+)
 
@@ -60,7 +61,19 @@ Models view and the `models plan` CLI subcommand wrap `basalt --model <pack> --s
 - Per-card byte breakdown (`weights`, `kv`, `workspace`, `runtime`, `vision`, `experts`, `reserve`) and `host` RAM figures (`expert_bytes`, `pinned`, `total`).
 - `largest_context`: for each supported KV format, `starts` (largest context that starts) and `fits` (largest context with all experts in VRAM).
 
-Note: `--gpu-plan` briefly opens a CUDA context for a few seconds, so run it in a background worker (the UI already does) and be aware that running large engines may reduce free VRAM during measurement.
+Note: `--gpu-plan` briefly opens a CUDA context for a few seconds, so run it in a background worker (the UI already does) and be aware that running large engines may reduce free VRAM during measurement. `build_gpu_plan_command` only passes `--gpu`, `--kv`, and `--max-context` when non-empty (an unset `gpu` is omitted entirely, letting Basalt pick its default card  -  never stringified as `"None"`). Pass `extra_args` only flags the raw engine binary understands: `--vision` on raw engine CLI is a boolean switch (`--vision dynamic` is valid in JSON config `vision`, converted by `serve/config.py` `vision_mode`, not on raw engine CLI).
+
+### Muse Glimmer 1.5 STQ notes (RTX 5080 16 GB, Windows)
+
+Verified for `Muse-Glimmer-1.5-30B-STQ-3.00bpw-Attn3.50.basalt` (STQ `PAIR1` dense pack, 52 layers, 13 global + 39 SWA-2048 KV layers; SHA-256 `5331df43...40182ed` matches the author's published checksum):
+
+- **KV format:** STQ author strongly recommends `--kv int8` (or `fp16` with spare VRAM) and advises against `--kv nvfp4` for quality. Minimal config without `kv` uses pack default `fp16` (which fits fine at short context).
+- **Windows vs Linux `--kv-resident`:** the author's `--kv-resident auto` spill preset is for Linux; on Windows omit `kv-resident` `auto`/`host` unless explicitly supported. Host/auto KV modes also do not use the `max-running = 1` restriction of numeric KV cell streaming.
+- **Measured `--gpu-plan` verdicts on this 16 GB Windows card:**
+  - Minimal defaults (`kv=fp16`, `spec=16`, `max-context=8192`): `fits`.
+  - `kv=int8`, `spec=16` (DFlash-2), `max-context=131072`: needs `vram-reserve-mib: 300` to fit (`fits`); with default 1024 MiB reserve it reports `no` (`needs 3012 MiB (1024 MiB reserve), ~2344 MiB available after weights`). At 192K/256K with `spec 16` it reports `no` on Windows desktop VRAM.
+  - `kv=int8`, `spec=0` (disables DFlash-2 drafter, freeing ~1.74 GiB VRAM), `max-context=262144`: `fits` in pure VRAM.
+- **Meta official sampling defaults** for Muse Glimmer 1.5: `temperature=1.0`, `top-p=0.95`, `top-k=64`; `reasoning_effort` tiers `low`/`medium`/`high`/`xhigh` (model default `xhigh`). Apply these per preset/model override rather than globally across mixed model families.
 
 ## 5. Environment Profiles vs raw basalt_config.json
 
