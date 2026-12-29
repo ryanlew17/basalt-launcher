@@ -102,6 +102,8 @@ def test_view_key_routing_and_modal_isolation(tmp_path: Path, monkeypatch: pytes
 
             app.switch_tab("models")
             await pilot.pause(0.15)
+            mview.focus_default()
+            await pilot.pause(0.05)
             app._update_keybar()
             assert "l Load" in str(app.query_one("#keybar").content)
             await pilot.press("l")

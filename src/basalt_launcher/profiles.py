@@ -10,6 +10,7 @@ Implemented by Agent A2. IMPORTANT Basalt rules (serve/config.py:300-365):
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -298,7 +299,8 @@ def validate_profile(
     server_cfg = profile.server or {}
     recipes = list(profile.models or [])
 
-    if not recipes:
+    is_family_profile = bool((profile.family_id or "").strip())
+    if not recipes and not is_family_profile:
         errors.append("models list must not be empty: configure at least one model")
 
     base_aliases = {
@@ -319,10 +321,10 @@ def validate_profile(
             bname = recipe.base.strip()
             if bname not in base_aliases:
                 errors.append(f"{label}: base '{bname}' does not match the alias of any non-adapter model entry")
-        elif not model_path:
+        elif not model_path and not is_family_profile:
             errors.append(f"{label}: model path must not be empty")
         eff_name = (recipe.alias or "").strip() or (Path(recipe.model).name if model_path else "")
-        if not eff_name:
+        if not eff_name and not (is_family_profile and not model_path):
             errors.append(f"{label}: effective model name must not be empty")
         alias = (recipe.alias or "").strip()
         if alias:
@@ -373,7 +375,8 @@ def validate_profile(
             for msg in flags.validate_section_values("model", allowed_ov, arch=eff_arch or None):
                 errors.append(_prefixed(f"model '{label}': ", msg))
             continue
-        for msg in flags.validate_section_values("model", ov, arch=recipe.arch or None):
+        recipe_arch = recipe.arch or (recipes[0].arch if recipes else "") if is_family_profile else recipe.arch
+        for msg in flags.validate_section_values("model", ov, arch=recipe_arch or None):
             errors.append(_prefixed(f"model '{label}': ", msg))
         for bad_key in sorted(_API_KEY_KEYS & set(ov)):
             errors.append(
@@ -444,7 +447,7 @@ def validate_profile(
             errors.append("model-cache-mib requires at least two configured models")
 
     for i, recipe in enumerate(recipes):
-        if recipe.is_adapter:
+        if recipe.is_adapter or (is_family_profile and not str(recipe.model or "").strip()):
             continue
         label = (recipe.alias or "").strip() or f"models[{i}]"
         ov = recipe.overrides or {}
@@ -503,6 +506,356 @@ def validate_profile(
                 )
 
     return list(dict.fromkeys(errors))
+
+
+def _norm_case_str(path_str: str) -> str:
+    return os.path.normcase(os.path.normpath(str(path_str)))
+
+
+def value_differs_from_default(flags: FlagCatalog | None, key: str, value: Any) -> bool:
+    """Whether value is explicitly set and differs from the flag's known default.
+
+    Keys with no known default (spec.default is None) or unknown specs are treated as
+    explicitly set values (kept).
+    """
+    spec = None
+    if flags is not None and hasattr(flags, "get"):
+        try:
+            spec = flags.get(key)
+        except Exception:
+            spec = None
+    if spec is None or getattr(spec, "default", None) is None:
+        return True
+    default = spec.default
+    if isinstance(value, bool) != isinstance(default, bool):
+        return True
+    return value != default
+
+
+def changed_only_values(values: dict[str, Any], flags: FlagCatalog | None) -> dict[str, Any]:
+    """Filter a parameter dict to entries that differ from defaults (or have no known default)."""
+    return {
+        k: v
+        for k, v in (values or {}).items()
+        if value_differs_from_default(flags, str(k), v)
+    }
+
+
+def prune_profile_defaults(prof: EnvironmentProfile, flags: FlagCatalog | None) -> EnvironmentProfile:
+    """Remove parameter values equal to known defaults from prof's server/engine/recipe overrides.
+
+    Mutates and returns prof (call on a cloned draft before saving). Structural recipe fields
+    (model, base, adapter, alias) are preserved.
+    """
+    prof.server = changed_only_values(prof.server or {}, flags)
+    prof.engine = changed_only_values(prof.engine or {}, flags)
+    for rec in prof.models or []:
+        rec.overrides = changed_only_values(rec.overrides or {}, flags)
+    return prof
+
+
+def profile_family_tags(prof: EnvironmentProfile) -> set[str]:
+    """Family ids associated with a profile (explicit family_id, or uniform recipe families)."""
+    fid = (prof.family_id or "").strip()
+    if fid:
+        return {fid}
+    rec_fids = {str(r.family_id).strip() for r in (prof.models or []) if str(getattr(r, "family_id", "") or "").strip()}
+    non_adapter = [r for r in (prof.models or []) if not r.is_adapter]
+    if rec_fids and len(non_adapter) == len(prof.models) and len(rec_fids) == 1:
+        return rec_fids
+    return set()
+
+
+def profile_belongs_to_family(prof: EnvironmentProfile, family_id: str) -> bool:
+    fid = (family_id or "").strip()
+    if not fid:
+        return not (prof.family_id or "").strip()
+    return fid in profile_family_tags(prof)
+
+
+def build_family_profile(
+    name: str,
+    family_id: str,
+    config_path: Path | str,
+    catalog: Any = None,
+    profile_id: str | None = None,
+) -> EnvironmentProfile:
+    """Create a family-scoped profile preset for family_id from entries in a v2 config.
+
+    Defaults to only_changed=True. Contains recipes for matching family entries in the
+    config (their current explicit overrides) and empty shared engine overrides so no
+    hardcoded defaults are introduced.
+    """
+    cfg_path = Path(config_path).resolve()
+    cfg_dir = cfg_path.parent
+    raw = config_io.load_jsonc(cfg_path)
+    server_raw = dict(raw.get("server") or {})
+    port = int(server_raw.pop("port", 8080))
+
+    if catalog is None:
+        try:
+            from basalt_launcher.model_family import ModelFamilyCatalog as _MFC
+
+            cat_root = cfg_dir
+            if not (cat_root / "docs" / "models" / "models.json").is_file():
+                found = paths.resolve_basalt_root()
+                if found is not None:
+                    cat_root = found
+            catalog = _MFC(cat_root)
+        except Exception:
+            catalog = None
+
+    recipes: list[ModelRecipe] = []
+    fam_arch = ""
+    for e in raw.get("models") or []:
+        if not isinstance(e, dict) or "base" in e:
+            continue
+        m_raw = str(e.get("model") or "")
+        if not m_raw:
+            continue
+        abs_model = _abs_model_path(m_raw, cfg_dir)
+        e_fid, e_arch = "", ""
+        if catalog is not None:
+            try:
+                meta = catalog.inspect_model(abs_model)
+                e_fid = str(getattr(meta, "family_id", "") or "")
+                e_arch = str(getattr(meta, "arch", "") or "")
+            except Exception:
+                pass
+        if e_fid and e_fid != family_id:
+            continue
+        if not e_fid:
+            # Without catalog metadata, only include entries matching family_id hints in path.
+            continue
+        fam_arch = fam_arch or e_arch
+        ov = {k: v for k, v in e.items() if k not in ("model", "alias")}
+        recipes.append(
+            ModelRecipe(
+                model=abs_model,
+                alias=str(e.get("alias") or ""),
+                overrides=ov,
+                family_id=family_id,
+                arch=e_arch,
+            )
+        )
+
+    if catalog is not None and not fam_arch:
+        try:
+            fam_obj = catalog.get_family(family_id)
+            if fam_obj is not None:
+                fam_arch = str(getattr(fam_obj, "arch", "") or "")
+        except Exception:
+            pass
+
+    return EnvironmentProfile(
+        id=profile_id or slugify(name),
+        name=name,
+        description=(
+            f"Family parameter preset for {family_id}. Applies parameter overrides onto "
+            f"matching family entries only; other model families and config port are left untouched."
+        ),
+        tags=[],
+        builtin=False,
+        basalt_root=str(cfg_dir),
+        port=port,
+        server={},
+        engine={},
+        models=recipes,
+        lazy=None,
+        mock_engine=False,
+        family_id=family_id,
+        only_changed=True,
+    )
+
+
+def _recipe_overrides_for_entry(
+    prof: EnvironmentProfile,
+    e_abs_model: str,
+    e_alias: str,
+    prof_base_dir: Path,
+) -> dict[str, Any]:
+    generic_ov: dict[str, Any] = {}
+    alias_ov: dict[str, Any] = {}
+    specific_ov: dict[str, Any] = {}
+    target_p = _norm_case_str(e_abs_model)
+    for rec in prof.models or []:
+        if rec.is_adapter:
+            continue
+        r_model = str(rec.model or "").strip()
+        if not r_model:
+            if (rec.alias or "").strip() and (rec.alias or "").strip() == e_alias:
+                alias_ov.update(rec.overrides or {})
+            elif not (rec.alias or "").strip():
+                generic_ov.update(rec.overrides or {})
+        elif _norm_case_str(_abs_model_path(r_model, prof_base_dir)) == target_p:
+            specific_ov.update(rec.overrides or {})
+    return {**generic_ov, **alias_ov, **specific_ov}
+
+
+def merge_profile_into_config(
+    prof: EnvironmentProfile,
+    base_cfg: dict[str, Any],
+    config_dir: Path | str | None = None,
+    flags: FlagCatalog | None = None,
+    catalog: Any = None,
+) -> dict[str, Any]:
+    """Merge a family-scoped profile onto base_cfg without touching other families.
+
+    - Global profiles (family_id empty) return build_config(prof) (legacy full replacement).
+    - Family profiles merge explicit prof.server keys (except port) into server, leave top-level
+      engine untouched, and write combined family overrides onto non-adapter model entries of
+      matching family only (preserving their model paths and aliases). Port is preserved.
+    """
+    if not (prof.family_id or "").strip():
+        base = Path(config_dir) if config_dir is not None else Path(prof.basalt_root or ".")
+        return build_config(prof, base_dir=base)
+
+    fam_id = prof.family_id.strip()
+    out: dict[str, Any] = copy.deepcopy(base_cfg) if isinstance(base_cfg, dict) else {}
+    out.setdefault("version", 2)
+
+    orig_server = dict(out.get("server") or {})
+    srv = dict(orig_server)
+    for k, v in (prof.server or {}).items():
+        if k in ("port", "model", "base", "adapter", "alias") or k in _API_KEY_KEYS:
+            continue
+        srv[k] = v
+    if prof.lazy is not None:
+        srv["lazy"] = prof.lazy
+    if prof.mock_engine:
+        srv["mock-engine"] = True
+    srv["port"] = orig_server["port"] if "port" in orig_server else 8080
+    if orig_server or srv:
+        out["server"] = srv
+
+    engine_shared = {
+        k: v
+        for k, v in (prof.engine or {}).items()
+        if k not in _MODEL_RESERVED and k != "adapter" and k not in _API_KEY_KEYS
+    }
+
+    cfg_dir = Path(config_dir) if config_dir is not None else Path(prof.basalt_root or ".")
+    prof_base_dir = Path(prof.basalt_root) if prof.basalt_root else cfg_dir
+    fam_arch = next((str(r.arch) for r in (prof.models or []) if getattr(r, "arch", "")), "")
+
+    entries = out.get("models")
+    if not isinstance(entries, list):
+        return out
+    for e in entries:
+        if not isinstance(e, dict) or "base" in e:
+            continue
+        raw_m = str(e.get("model") or "")
+        if not raw_m:
+            continue
+        e_abs = _abs_model_path(raw_m, cfg_dir)
+        e_fid, e_arch = "", ""
+        if catalog is not None:
+            try:
+                meta = catalog.inspect_model(e_abs)
+                e_fid = str(getattr(meta, "family_id", "") or "")
+                e_arch = str(getattr(meta, "arch", "") or "")
+            except Exception:
+                pass
+        target_p = _norm_case_str(e_abs)
+        if e_fid:
+            belongs = e_fid == fam_id
+        else:
+            belongs = any(
+                _norm_case_str(_abs_model_path(str(r.model), prof_base_dir)) == target_p
+                for r in (prof.models or [])
+                if not r.is_adapter and str(r.model or "").strip()
+            )
+        if not belongs:
+            continue
+
+        arch_eff = e_arch or fam_arch
+        if not arch_eff:
+            for rec in prof.models or []:
+                if rec.arch and rec.model and _norm_case_str(_abs_model_path(rec.model, prof_base_dir)) == target_p:
+                    arch_eff = rec.arch
+                    break
+        recipe_ov = _recipe_overrides_for_entry(prof, e_abs, str(e.get("alias") or ""), prof_base_dir)
+        combined = {**engine_shared, **recipe_ov}
+        for bad in _API_KEY_KEYS | _MODEL_RESERVED:
+            combined.pop(bad, None)
+        has_flag_specs = True
+        if flags is None or not hasattr(flags, "strip_unsupported"):
+            has_flag_specs = False
+        elif hasattr(flags, "all_specs"):
+            try:
+                has_flag_specs = bool(flags.all_specs())
+            except Exception:
+                has_flag_specs = False
+        if has_flag_specs:
+            combined, _removed = flags.strip_unsupported(combined, arch_eff)
+        for k, v in combined.items():
+            if k not in _MODEL_RESERVED and k not in _API_KEY_KEYS:
+                e[k] = v
+
+    if "engine" not in base_cfg:
+        out.pop("engine", None)
+    return out
+
+
+def build_profile_launch_config(
+    profile: EnvironmentProfile,
+    root: Path | str,
+    base_config_path: Path | str | None = None,
+    flags: FlagCatalog | None = None,
+    catalog: Any = None,
+) -> dict[str, Any]:
+    """Build the config dict used when launching a profile via supervision.
+
+    Global profiles use build_config. Family-scoped profiles merge onto the root's
+    basalt_config.json (or base_config_path) so all models in the base config remain
+    available while the target family gets its preset parameters. Merging from the
+    source config makes repeated starts idempotent.
+    """
+    if not (profile.family_id or "").strip():
+        return build_config(profile, base_dir=profile.basalt_root or str(root))
+
+    root_p = Path(root)
+    if profile.basalt_root and Path(profile.basalt_root).is_dir():
+        root_p = Path(profile.basalt_root)
+    cfg_path = Path(base_config_path) if base_config_path else (root_p / "basalt_config.json")
+    cfg_dir = cfg_path.resolve().parent if cfg_path.is_file() else cfg_path.parent
+
+    if flags is None:
+        try:
+            from basalt_launcher.flags_catalog import FlagCatalog as _FC
+
+            flags = _FC(root_p)
+        except Exception:
+            flags = None
+    if catalog is None:
+        try:
+            from basalt_launcher.model_family import ModelFamilyCatalog as _MFC
+
+            catalog = _MFC(root_p)
+        except Exception:
+            catalog = None
+
+    base_cfg: dict[str, Any] = {}
+    if cfg_path.is_file():
+        try:
+            loaded = config_io.load_jsonc(cfg_path)
+            if isinstance(loaded, dict):
+                base_cfg = loaded
+        except Exception:
+            base_cfg = {}
+    if not base_cfg.get("models"):
+        return build_config(profile, base_dir=cfg_dir)
+
+    cfg = merge_profile_into_config(profile, base_cfg, config_dir=cfg_dir, flags=flags, catalog=catalog)
+    for e in cfg.get("models") or []:
+        if not isinstance(e, dict):
+            continue
+        mval = e.get("model")
+        if isinstance(mval, str) and mval.strip():
+            e["model"] = _abs_model_path(mval, cfg_dir)
+        if "adapter" in e and e["adapter"] is not None:
+            e["adapter"] = normalize_adapter_paths(e["adapter"], cfg_dir)
+    return cfg
 
 
 class ProfileStore:
@@ -662,10 +1015,21 @@ class ProfileStore:
         config_io.atomic_write_text(dest, text)
         return dest
 
-    def profile_from_config(self, name: str, config_path: Path | str, profile_id: str | None = None) -> EnvironmentProfile:
+    def profile_from_config(
+        self,
+        name: str,
+        config_path: Path | str,
+        profile_id: str | None = None,
+        family_id: str | None = None,
+    ) -> EnvironmentProfile:
         """Import an existing v2 JSONC config into an EnvironmentProfile (config_io.load_jsonc).
+
+        When family_id is given, returns a family-scoped profile (only entries of that
+        family in models, family_id set, only_changed=True default).
         relative model paths in config resolve against config_path.parent to absolute paths.
         Port taken from server.port (default 8080), server dict omits port. basalt_root = config parent if bin/ there."""
+        if family_id:
+            return build_family_profile(name, family_id, config_path, profile_id=profile_id)
         raw = config_io.load_jsonc(config_path)
         server_raw = dict(raw.get("server") or {})
         port = int(server_raw.pop("port", 8080))

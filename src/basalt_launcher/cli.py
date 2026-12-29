@@ -23,7 +23,7 @@ from typing import Any
 
 from basalt_launcher import __version__, paths
 from basalt_launcher.api import BasaltClient
-from basalt_launcher.config_io import save_json_with_backup
+from basalt_launcher.config_io import load_jsonc, save_json_with_backup
 from basalt_launcher.doctor import run_config_check, run_doctor
 from basalt_launcher.flags_catalog import FlagCatalog
 from basalt_launcher.planner import run_gpu_plan
@@ -31,6 +31,7 @@ from basalt_launcher.process import InstanceSupervisor
 from basalt_launcher.profiles import (
     ProfileStore,
     build_config,
+    merge_profile_into_config,
     validate_profile,
 )
 from basalt_launcher.types import (
@@ -228,6 +229,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pcreate = ps.add_parser("create", parents=[common], help="Create profile from config file")
     p_pcreate.add_argument("name", help="New profile name")
     p_pcreate.add_argument("--from-config", default=None, help="Source basalt_config.json path")
+    p_pcreate.add_argument("--family", default=None, help="Scope profile to one model family id (merged on apply/start)")
     p_pval = ps.add_parser("validate", parents=[common], help="Validate a profile and its config")
     p_pval.add_argument("name", help="Profile id or name")
     p_papply = ps.add_parser("apply", parents=[common], help="Write profile into a config file")
@@ -551,7 +553,13 @@ def _profile_create(args: argparse.Namespace) -> int:
                 "Basalt root not found; pass --from-config PATH or --root PATH.", json_mode
             )
         cfg_path = root / "basalt_config.json"
-    prof = store.profile_from_config(args.name, cfg_path)
+    family_id = str(getattr(args, "family", None) or "").strip() or None
+    if family_id:
+        from basalt_launcher.profiles import build_family_profile
+
+        prof = build_family_profile(args.name, family_id, cfg_path)
+    else:
+        prof = store.profile_from_config(args.name, cfg_path)
     saved = store.save(prof)
     if json_mode:
         _dump_json({"ok": True, "id": prof.id, "path": str(saved)})
@@ -645,7 +653,27 @@ def _profile_apply(args: argparse.Namespace) -> int:
                 "Basalt root not found; pass --config PATH or --root PATH.", json_mode
             )
         target = root / "basalt_config.json"
-    cfg = build_config(prof)
+    if (prof.family_id or "").strip():
+        from basalt_launcher.flags_catalog import FlagCatalog
+
+        base_cfg = load_jsonc(target) if target.is_file() else {}
+        flag_root = _resolve_root(args) or target.parent
+        cat = None
+        try:
+            from basalt_launcher.model_family import ModelFamilyCatalog
+
+            cat = ModelFamilyCatalog(flag_root)
+        except Exception:
+            cat = None
+        cfg = merge_profile_into_config(
+            prof,
+            base_cfg if isinstance(base_cfg, dict) else {},
+            config_dir=target.parent,
+            flags=FlagCatalog(flag_root),
+            catalog=cat,
+        )
+    else:
+        cfg = build_config(prof)
     backup = save_json_with_backup(target, cfg)
     backup_path = Path(backup) if backup else _prev_path(target)
     if json_mode:

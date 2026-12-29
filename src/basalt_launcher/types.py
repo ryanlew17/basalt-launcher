@@ -185,10 +185,16 @@ class EnvironmentProfile:
     python_exe: str = ""
     api_key: str = ""
     extra_cli: list[str] = field(default_factory=list)
+    family_id: str = ""
+    only_changed: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["models"] = [m.to_dict() for m in self.models]
+        if not self.family_id:
+            d.pop("family_id", None)
+        if not self.only_changed:
+            d.pop("only_changed", None)
         return d
 
     @classmethod
@@ -209,6 +215,8 @@ class EnvironmentProfile:
             python_exe=str(data.get("python_exe") or ""),
             api_key=str(data.get("api_key") or ""),
             extra_cli=list(data.get("extra_cli") or []),
+            family_id=str(data.get("family_id") or ""),
+            only_changed=bool(data.get("only_changed", False)),
         )
 
 

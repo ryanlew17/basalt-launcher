@@ -576,8 +576,13 @@ def test_failing_start_pushes_startup_error_modal_with_full_log(tmp_path: Path, 
 
             close_btn = modal.query_one("#close", Button)
             assert str(close_btn.label) == "Close"
-            assert close_btn.region.height >= 3 and close_btn.region.width >= 8
-            assert 0 <= close_btn.region.y and close_btn.region.y + close_btn.region.height <= app.size.height
+            assert await settle(
+                pilot,
+                lambda: close_btn.region.height >= 3
+                and close_btn.region.width >= 8
+                and 0 <= close_btn.region.y
+                and close_btn.region.y + close_btn.region.height <= app.size.height,
+            )
 
             modal.query_one("#open-logs", Button).press()
             await pilot.pause(0.1)

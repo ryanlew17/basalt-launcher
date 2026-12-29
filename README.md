@@ -90,8 +90,8 @@ Press `1`-`6` (or click a tab) to switch views. Use the mouse freely: buttons, t
 | Key | View | What it does |
 | --- | --- | --- |
 | `1` | Overview | Live decode tok/s and sparkline, KV cache and slots, GPU VRAM/utilization meters, model load states, recent activity, and copyable endpoint URLs. Start (normal or lazy), Stop, Restart, Pause/Resume, Load/Unload, Clear cache, VRAM reserve, All instances summary, Prompt Lab, Benchmark, Discover. |
-| `2` | Models | Browse models grouped by family (`MoE`/`Dense`), GPU, or state; filter with `/`; scan folders for `.basalt` packs; read Overview, Family Guide and Overrides; Add model wizard; add/edit LoRA and control vector adapter entries (`n` or `m` menu); `--gpu-plan` VRAM/RAM fit precheck; per-entry KV, context, spec, sampling and reasoning overrides filtered to each model's architecture. |
-| `3` | Launch & Profiles | Create, clone, rename, import and export Environment Profiles. Edit four separated layers (`Server`, `Engine`, `Models` entries, `CLI`) with live conflict checks and command/config preview. `Check config` runs `basalt config check`; `Start` or `Apply` launches a profile or writes a config file with a `.prev.json` backup. |
+| `2` | Models | Browse models grouped by family (`MoE`/`Dense`), GPU, or state; filter with `/`; scan folders for `.basalt` packs; read Overview (shows the family's config presets), Family Guide and Overrides; jump to the selected model's family presets with `p` (or `m` menu); Add model wizard; add/edit LoRA and control vector adapter entries (`n` or `m` menu); `--gpu-plan` VRAM/RAM fit precheck; per-entry KV, context, spec, sampling and reasoning overrides filtered to each model's architecture. |
+| `3` | Launch & Profiles | Manage global profiles and model-family parameter presets side by side. Filter the left profile list by model family (top-left family dropdown), assign a profile to a family with the editor's Family dropdown, and toggle `Changed only` to show/save only parameters that differ from defaults (on by default for new profiles). Edit four separated layers (`Server`, `Engine`, `Models` entries, `CLI`) with live conflict checks and command/config preview. `Check config` runs `basalt config check`; `Start` or `Apply` launches a profile or applies it (family presets merge only their family's entries, global profiles replace the config) with a `.prev.json` backup; the `Models` button jumps back to that family in Models. |
 | `4` | Requests | Live request monitor filtered by status (All/Active/Errors), model, or `/` text. Side detail pane with answer, thinking, tools, timings and raw JSON views; `Enter` opens a full-screen reader; `Answer now` for requests with a session ID; `Clear finished` clears old rows. |
 | `5` | Logs | Combined startup logs and SSE `/api/logs/stream`. Default Console (native) mode keeps clean server lines plus engine warnings/errors and hides progress noise; Engine verbose (all) shows everything. Level/source/regex filters, Follow (`f`), Pause (`p`), Wrap, Export (`E`). |
 | `6` | System | `basalt doctor` hardware summary and check table, `config check` results, raw JSONC config viewer and validated editor (revision conflict protection and `.prev.json` restore), multi-instance create/start/stop/switch, and Basalt root switching. |
@@ -122,6 +122,41 @@ Because Basalt's defaults differ per model family (for example Muse Glimmer 1.5 
 API keys are never written into config files (Basalt refuses `api-key` there); pass them with `--api-key` or the `BASALT_API_KEY` environment variable. `lazy` and `mock-engine` are written into `server` config because Basalt has no `--no-lazy` switch.
 
 Single-server multi-model modes follow `max-loaded-models`: swap mode (`1`) lets several models share one GPU by swapping, while parallel residency (`> 1`) requires pairwise disjoint GPU sets. On Windows, Basalt's RAM model parking (`model-cache-mib`) is unsupported and blocked by validation, and `/sleep` can return `501 unsupported` (use Unload or `idle-unload` to free VRAM). Full placement, multi-GPU `gpu-mode` rules, and `--gpu-plan` output fields: [docs/configuration-and-instances.md](docs/configuration-and-instances.md).
+
+### Family-scoped configuration presets and Models <-> Profiles
+
+Profiles follow model families so presets stay organized even as you add more models. There are two scopes:
+
+- **Family-scoped presets (`family_id` set)**: belong to one model family (for example `Qwen4-35B-A3B` or `Muse-Glimmer-1.5-30B`).
+  - **Apply** (in the UI or `profile apply`) **merges only parameter overrides onto non-adapter model entries of that family** in the target config. It preserves those entries' `model` paths and `alias` values, and **leaves all other model families, the top-level `engine` block, and `server.port` untouched** (a `.prev.json` backup is always written). This lets Qwen4 and Muse presets live side by side without replacing each other.
+  - How parameters combine on merge: family-wide overrides from the `Engine` layer apply to every entry of that family; entries in the `Models` layer refine or override specific models (matched by model file path, then by `alias`, with generic recipes that have no model path acting as family-wide templates). Combined overrides are filtered through `FlagCatalog` for each entry's architecture, so a Qwen-only flag such as `kv-disk` never lands on a Muse model. Explicit non-port `Server` settings (e.g. `max-loaded-models`) also merge into `server`.
+  - **Start** from a family preset launches a server using `<basalt_root>/basalt_config.json` (source config) **merged with the preset** rather than a reduced Muse-only or Qwen-only config. All models from your base config remain available in the server while the target family runs with your preset parameters. Merging always starts from the source config, so repeated starts are idempotent (no leftover overrides accumulating).
+- **Global profiles (`family_id` empty, label `Global (all models)`)**: full configuration profiles (including legacy profiles and `imported-current-config`). `Apply` replaces the entire target config with `build_config(profile)` as before; `Start` runs only that profile's `models` list.
+
+**Models <-> Profiles linkage:**
+
+- **Models -> Profiles:** select a model in **Models** and press **`p`** (or `m` -> **Family config profiles...**). The app switches directly to **Launch & Profiles** filtered to that model's family, on the `Engine` layer. If presets exist for that family, they are shown and selected; if none exist yet, a starter family preset is created for you from that family's entries in `basalt_config.json` (with `Changed only` on). The Models Overview tab also lists the family's existing presets in the **Family presets** row.
+- **Profiles -> Models:** in **Launch & Profiles**, choose the family in the editor's Family dropdown, and click the **Models** button beside it to jump back to **Models** grouped/filtered to that family.
+- **Browsing presets by family:** use the dropdown above the profile list on the left (`All profiles` or a specific family) to isolate just one family's presets. Changing the editor's Family dropdown re-scopes the current profile without deleting its draft.
+
+**`Changed only` option (`only_changed`):**
+
+- Shown as the **`Changed only`** checkbox in the family bar of **Launch & Profiles**. It is a **saved option on the profile** (`only_changed` in its JSON file) and **defaults to ON when creating new profiles** (via `New`, via `p` auto-create, or via `profile create --family`).
+- When **ON**, the parameter tables in `Server`, `Engine`, and `Models` layers show **only parameters that differ from defaults** (explicitly set values with no fixed default are kept; `Models` shows this recipe's explicit overrides). To **add or change a parameter** that is currently hidden by the filter, either uncheck `Changed only` to browse all parameters, or **type the exact key name in the filter box and press `Enter`** to open its value editor directly.
+- When **saving** a profile with `Changed only` ON, the launcher prunes values equal to known flag defaults from `server`, `engine`, and recipe overrides so the saved profile file stores only non-default deltas. Existing profiles created before this feature default to OFF unless you turn it on and save.
+
+CLI support for family presets:
+
+```sh
+# Create a family-scoped preset from config (only_changed defaults to on)
+uv run basalt-launcher profile create "Muse STQ 128K" --family Muse-Glimmer-1.5-30B --from-config "E:/path/to/basalt_config.json"
+
+# Apply merges ONLY that family's entries into the target config (keeps backup; other models untouched)
+uv run basalt-launcher profile apply <profile-id> --config "E:/path/to/basalt_config.json"
+
+# Start launches a server with base config merged with this family preset
+uv run basalt-launcher start --profile <profile-id> --port 18080
+```
 
 ### Adapters and Basalt 0.12.0 parameter changes
 
@@ -166,7 +201,7 @@ Process stops signal only verified process trees (checked with PID creation time
 | `Esc` | Close modal / cancel dialog |
 | `q` | Quit |
 
-In **Models** specifically, `e` edits the selected config entry, `a` opens the Add model wizard, `n` opens the Add adapter entry form, `x` removes the selected entry from config (never deletes files on disk), and `m` opens the model actions menu.
+In **Models** specifically, `e` edits the selected config entry, `a` opens the Add model wizard, `n` opens the Add adapter entry form, `p` opens the selected model's family config presets in Launch & Profiles, `x` removes the selected entry from config (never deletes files on disk), and `m` opens the model actions menu.
 
 At the bottom of the screen, action buttons sit on a bar separated by a divider line from the **key-badge hint bar**: view-specific keys appear as chips on the left (they adapt to state, e.g. Start vs Stop), and global keys are right-aligned. Notifications appear briefly in the top-right corner below the tabs with slide/fade animations, never shifting page layout or covering bottom buttons; click a toast to dismiss it.
 
@@ -196,6 +231,7 @@ uv run basalt-launcher restart --profile imported-current-config
 # Profiles and instances
 uv run basalt-launcher profile list --json
 uv run basalt-launcher profile create "My setup" --from-config "E:/path/to/basalt_config.json"
+uv run basalt-launcher profile create "Qwen preset" --family Qwen4-35B-A3B --from-config "E:/path/to/basalt_config.json"
 uv run basalt-launcher profile validate "My setup"
 uv run basalt-launcher profile apply "My setup" --config "E:/path/to/basalt_config.json"
 uv run basalt-launcher instance list --json
@@ -227,6 +263,10 @@ Run `uv run basalt-launcher <subcommand> --help` for all flags.
 - **`Answer now` reports not in thinking phase**: it only shortens an active thinking phase. Prompt Lab supports it directly during thinking.
 - **Missing Blackwell GPU, cuBLAS or driver errors**: these come from Basalt itself; follow Basalt's [Requirements](https://github.com/jesdga95/basalt#requirements) (NVIDIA R580+ driver, CUDA 13 cuBLAS on the loader path or beside `basalt.exe` on Windows, NVIDIA Blackwell GPU). `--gpu-plan` and hardware doctor checks need a working Basalt CUDA environment.
 - **Upstream Basalt 0.12.0 notes:** `/metrics` answers HTTP 503 while the server is still starting (normal; the dashboard polls again once ready). Upstream also tracks a Windows issue where, with several models in one config, loading another model after unloading the first can fail until the server restarts ([#4961](https://github.com/jesdga95/basalt/issues/4961)); restarting the server works around it.
+- **`ffmpeg -version` works but Basalt `doctor` says "video input is off (no FFmpeg libraries found)"**: this is an engine dynamic-linking detail, not a launcher `PATH` issue (the launcher inherits your system `PATH` unchanged). Basalt loads FFmpeg **shared libraries** (`avformat-63.dll` for FFmpeg 9, `avformat-62.dll` for FFmpeg 8, `61` for 7, `60` for 6, plus matching `avcodec`/`avutil`/`swscale`/`swresample` DLLs) at runtime. Popular `gyan.dev` `full_build` packages are **static builds** (`--enable-static` in `ffmpeg -version`, only `.exe` files in `bin/`): their `ffmpeg.exe` works on the command line but exposes no DLLs for Basalt to load. Fix it by either:
+  1. Downloading a **shared build** ([gyan.dev](https://www.gyan.dev/ffmpeg/builds/) `full_build-shared`, or [BtbN FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) `win64-gpl-shared.zip`) and copying its `bin/*.dll` files **beside `basalt.exe`** (recommended: works regardless of `PATH`), or
+  2. Putting the shared build's `bin/` directory on your system/user `PATH` and reopening the terminal/launcher.
+  Verify with `bin/basalt doctor` or **System -> Run doctor**: you should see `video input: FFmpeg ...` instead of the warning. Also note Muse Glimmer 1.5 only reads video when `vision` is set to `dynamic` (e.g. in its family preset); text and image inputs work without FFmpeg.
 
 ## Documentation
 

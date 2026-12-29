@@ -446,6 +446,28 @@ class BasaltLauncherApp(App):
             self._switching_tab = False
         self._activate_view(target, move_focus=True)
 
+    def open_family_profiles(self, family_id: str, prefer_profile_id: str | None = None) -> None:
+        """Switch to Launch & Profiles filtered to a model family (Models <-> Profiles linkage)."""
+        self.switch_tab("launch")
+        try:
+            lv = self.query_one("#view-launch")
+            fn = getattr(lv, "open_for_family", None)
+            if callable(fn):
+                fn(family_id, prefer_profile_id)
+        except Exception as exc:
+            self.notify_info(f"Could not open family profiles: {clean_error_message(exc)}")
+
+    def open_models_for_family(self, family_id: str) -> None:
+        """Switch to Models focused on a model family (Launch <-> Models linkage)."""
+        self.switch_tab("models")
+        try:
+            mv = self.query_one("#view-models")
+            fn = getattr(mv, "show_family", None)
+            if callable(fn):
+                fn(family_id)
+        except Exception as exc:
+            self.notify_info(f"Could not open models family: {clean_error_message(exc)}")
+
     def _activate_view(self, view_id: str, move_focus: bool = False) -> None:
         self.active_view_id = view_id
         for _, _, vid, _ in TAB_DEFINITIONS:

@@ -118,6 +118,22 @@ Implemented by `BasaltLauncherApp` and `testing.FakeAppContext` (used with `Host
   ASCII toast with `markup=False`). Direct `app.notify(...)` also defaults to `markup=False`.
 - `open_url(url)`, `open_prompt_lab()`, `open_benchmark()` (on `FakeAppContext` the latter two
   increment `ctx.prompt_lab_calls` / `ctx.benchmark_calls`).
+- Optional family linkage methods on `BasaltLauncherApp` (views look them up via `getattr(..., None)` and
+  fall back gracefully on `FakeAppContext` / `HostApp`, so `FakeAppContext` does not have to define them):
+  - `open_family_profiles(family_id: str, prefer_profile_id: str | None = None)` -> `switch_tab("launch")` +
+    `LaunchView.open_for_family(...)` (sets `_profile_family_filter`, selects or creates a family preset
+    with `only_changed=True`, opens `Engine` layer).
+  - `open_models_for_family(family_id: str)` -> `switch_tab("models")` + `ModelsView.show_family(family_id)`.
+
+Launch & Profiles family controls (layout invariants tested in `tests/test_family_profiles.py`):
+- `#profiles-pane` keeps `width: 28`; contains `#profile-family-filter` (`Select`, height 3, default `"all"`)
+  above `#profile-list` (`OptionList`) above `#profile-actions` (2x3 grid, height 9). `self._profiles` holds
+  all stored profiles; filtering only changes `_visible_profiles()` and displayed options.
+- `#family-bar` (`height: 3`, bottom border divider) sits inside `#editor-pane` between `#working-title`
+  and `#layer-tabs`, containing `#profile-family-select` (`Select`), `#only-changed-check` (`Checkbox`,
+  `height: 1; margin-top: 1`, `width: 19`) and `#btn-family-models` (`Button`, `width: 11`). All `Select`
+  change handlers must guard `event.value != event.select.value` in addition to `_loading_*` flags to drop
+  stale asynchronous `Select.Changed` events after programmatic updates.
 
 Shared widgets and modals:
 - `from basalt_launcher.widgets import StatCard, GpuCard, MeterBar, StatusBadge, render_key_hints, fmt_bytes, fmt_count, fmt_mib`
@@ -151,7 +167,9 @@ Shared widgets and modals:
   Active KV comes from `row["basalt"]["kv"]` (`svc.card["kv"]`, resolved `--kv` arg; present even before
   first generation on 0.12.0), profile/config entry `kv` override, `engine.kv`, or startup log `kv=int8`.
   Live `row["basalt"]` fields are `gpus` (count), `gpu_ids` (list of card indices), `kv` (active), `slots`,
-  and `video` (false when FFmpeg is absent), `reasoning`
+  and `video` (bool; verified on live 0.12.0 with FFmpeg 8 shared DLLs beside `basalt.exe` and `vision: dynamic`
+  on Muse STQ: `row.basalt` = `{"gpus": 1, "gpu_ids": [0], "kv": "int8", "video": true}` while `kv.default` was
+  `"fp16"`, and `architecture.input_modalities` = `["text", "image", "video"]`), `reasoning`
   (`{"supported_efforts": [...], "default_effort": ...}`), `architecture.input_modalities`, `parked_mib`,
   `running`, `queued`. Do NOT display `kv.default` as if it were the active KV.
   On Basalt 0.12.0+ adapter entries add `"parent": "<base model id>"` and mirror the base engine's

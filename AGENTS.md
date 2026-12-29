@@ -23,14 +23,14 @@ Python packages (`serve.*` or `tools.*` inside a Basalt release folder).
 | `src/basalt_launcher/paths.py` | Portable runtime paths (`data/` next to project root unless `BASALT_LAUNCHER_DATA_DIR` is set), settings load/save, Basalt root resolution (`resolve_basalt_root`). `LAUNCHER_ROOT` is `Path(__file__).resolve().parents[2]`. |
 | `src/basalt_launcher/api.py` | `BasaltClient` HTTP/SSE wrapper (`httpx`), per-request `timeout=` on read methods, `iter_state_stream`, `iter_log_stream`, action methods raising `ApiError`. |
 | `src/basalt_launcher/process.py` | `InstanceSupervisor` and `ManagedInstance`: instance registry, generated configs, hidden process spawn, PID `create_time` verification, ownership checks, start/stop/restart, attach/discover, startup log tailing, `client_for` (shared) vs `new_client` (private). |
-| `src/basalt_launcher/profiles.py` | `EnvironmentProfile` and `ProfileStore`, layered config building/validation, model-entry placement vs arch rules, adapter recipe support (`ADAPTER_ENTRY_OPTIONS` 16-key whitelist, `ModelRecipe.base`/`adapter`), import/export, environment config writer. |
+| `src/basalt_launcher/profiles.py` | `EnvironmentProfile` and `ProfileStore`, layered config building/validation, model-entry placement vs arch rules, adapter recipe support (`ADAPTER_ENTRY_OPTIONS` 16-key whitelist, `ModelRecipe.base`/`adapter`), family-scoped presets (`family_id` merge via `merge_profile_into_config` / `build_profile_launch_config` / `build_family_profile`), `only_changed` pruning (`prune_profile_defaults`, `value_differs_from_default`), import/export, environment config writer. |
 | `src/basalt_launcher/model_family.py` | `ModelFamilyCatalog` + `.basalt` binary header/`meta` reader (`read_model_meta`) and model file scanning; pure `struct` reads without loading weights. |
 | `src/basalt_launcher/flags_catalog.py` | `FlagCatalog` over Basalt's `data/flags.toml`: `scope`, `doc.where == "entry only"`, `models`/`except` arch applicability, and value validation (`kv-resident` `N\|host\|auto`, `sampling`/`budget`/`answer-room` numeric rules, `validate_adapter_spec` and `normalize_adapter_paths`). |
 | `src/basalt_launcher/planner.py` | Wrapper for `basalt --gpu-plan` dry-run VRAM/RAM fit prechecks and parsing verdicts. |
 | `src/basalt_launcher/config_io.py` | JSONC loader/writer, atomic text writes, `.prev.json` backup on explicit config saves. |
 | `src/basalt_launcher/doctor.py` | Runs `basalt doctor --json` and `config check` and normalizes results for System view. |
 | `src/basalt_launcher/console_logs.py` | Pure log formatting helpers: native console filtering (`srv` lines + engine WARN/ERROR), dedup across dual tail sources, load byte-progress parser. |
-| `src/basalt_launcher/types.py` | Dataclasses (`ModelRecipe` (optional `base`/`adapter` fields for 0.12.0 adapters), `EnvironmentProfile`, `InstanceInfo`, `RuntimeSnapshot`, `ActionResult`, `ApiError`, etc.) and `clean_error_message` (strips newlines/non-ASCII for ASCII toasts). |
+| `src/basalt_launcher/types.py` | Dataclasses (`ModelRecipe` (optional `base`/`adapter` fields for 0.12.0 adapters), `EnvironmentProfile` (`family_id` family-preset scope and `only_changed` flag; omitted from `to_dict` when empty/False), `InstanceInfo`, `RuntimeSnapshot`, `ActionResult`, `ApiError`, etc.) and `clean_error_message` (strips newlines/non-ASCII for ASCII toasts). |
 | `src/basalt_launcher/screens/*.py` | Six management Views (`dashboard.py` `DashboardView`, `models.py` `ModelsView`, `launch.py` `LaunchView`, `requests.py` `RequestsView`, `logs.py` `LogsView`, `system.py` `SystemView`), all `Widget` subclasses inside `ContentSwitcher`. |
 | `src/basalt_launcher/theme.py` | `basalt-dark` `Theme`, color variables, shared hex tokens for programmatic `Text` styles, `load_global_css()` (`styles.tcss`). |
 | `src/basalt_launcher/styles.tcss` | Global App CSS design system (buttons, inputs, selects, tables, trees, tabs, modals, toasts, shared bar heights). |
@@ -185,6 +185,57 @@ source code, comments, docstrings, string literals, test names, docs, `.bat`, `.
     is only valid in JSON config `vision` or on the Python server CLI, not on raw engine CLI).
   - `_on_add_model_done`: when `values` contains a `"overrides"` dict, use it verbatim even when
     `{}` (never run a flat-dict fallback that would insert an `"overrides"` key into `models[i]`).
+- **Family-scoped profiles, `only_changed`, and Models <-> Profiles linkage:**
+  - Scope split on `EnvironmentProfile.family_id`:
+    - `family_id == ""` (global profile, e.g. legacy profiles and `imported-current-config`): keeps
+      `build_config` full-replacement on `Apply` and standalone config on `Start`. Do NOT change global
+      behavior without updating its tests (`tests/test_ui_launch.py` expects full-config apply for `prof-a`).
+    - `family_id` non-empty (family preset): `Apply` and CLI `profile apply` use
+      `merge_profile_into_config` onto the target config; `Start` and `create_instance` use
+      `build_profile_launch_config` (always merges from `<root>/basalt_config.json` source config so
+      repeated starts are idempotent and all base models stay in the server). Merge rules: preserve
+      each model entry's `model` and `alias`, other families' entries, top-level `engine`, and
+      `server.port`; merge non-port explicit `prof.server` keys; combine `prof.engine` shared overrides
+      with matching recipe overrides and filter via `FlagCatalog.strip_unsupported` for the entry's
+      `arch` (guard `strip_unsupported` with non-empty `all_specs()` so an empty flag catalog never
+      strips everything). Recipe precedence: generic (`model=""` and no `alias`) -> `alias` match ->
+      resolved `model` path match (later wins). Skip model-specific `kv-disk`/`kv-resident` streaming
+      checks on generic `model=""` family template recipes in `validate_profile`.
+  - `only_changed` (savable field on `EnvironmentProfile`, default False on the dataclass for legacy
+    profiles, **default True on every newly created profile** in `_prompt_new_profile`,
+    `build_family_profile` / `profile create --family`, and `open_for_family` auto-create):
+    - When ON, `_rebuild_params_table` and `_rebuild_recipe_table` show only non-default values
+      (`value_differs_from_default`; for adapter recipes also keep structural `base`/`adapter` rows).
+    - `LaunchView.save_profile` calls `prune_profile_defaults` (drops values equal to `spec.default`,
+      never touches recipes' `model`/`alias`/`base`/`adapter`) before `ProfileStore.save`.
+    - `on_input_submitted` on `#param-filter` / `#recipe-filter` opens `KeyValueEditModal` for the exact
+      typed key even when hidden by `only_changed`.
+  - Linkage entry points (must stay consistent across `app.py`, `models.py`, `launch.py`):
+    - `BasaltLauncherApp.open_family_profiles(family_id)` -> `switch_tab("launch")` + `LaunchView.open_for_family(fid)`.
+      `open_for_family` selects an existing family preset or creates `<family> preset` on store, sets
+      `_profile_family_filter = fid` and lands on `Engine` layer (`set_layer("engine")`).
+    - `BasaltLauncherApp.open_models_for_family(family_id)` -> `switch_tab("models")` + `ModelsView.show_family(fid)`
+      (sets `_group_mode="family"`, `_filter_text=fid`, `#model-filter` value, selects first matching item).
+      Triggered by `#btn-family-models` -> `LaunchView.jump_to_family_models`.
+    - Models side: `ModelsView.open_family_profiles()` (`p` shortcut or `m` menu `"family_profiles"`) calls
+      `app.open_family_profiles`; Models Overview shows `"Family presets"` from `_family_profiles_summary`
+      (computed in `refresh_data` worker thread via `profile_family_tags`, passed to `_apply_refresh` as optional
+      last positional arg `fam_profiles_summary=None` for backward compatibility).
+    - Left pane `#profile-family-filter` (`"all"` default -> `_visible_profiles() == self._profiles`, so legacy
+      OptionList `option_count` CRUD tests pass). Keep `self._profiles` holding ALL profiles (not filtered) so
+      `delete_profile` loops in `tests/test_ui_launch.py` keep matching `store.list()`.
+  - **Textual `Select` stale `Changed` event gotcha (hard-won):** programmatic `Select.set_options` /
+    `.value` assignments emit `Select.Changed` asynchronously; `call_after_refresh(_reset_select_guards)`
+    can clear `_loading_*` flags BEFORE stale events are delivered. Always include
+    `event.value != event.select.value` in `on_select_changed` guards alongside `_loading_*` (and `Select.NULL`
+    checks) - otherwise a stale `"all"` event overwrites a just-applied family filter!
+  - Never insert new methods between an existing `@staticmethod` decorator line and its `def` line
+    (decorator would bind to the new method; caught by Pilot shortcut tests).
+  - Geometry anchors (`tests/test_ui_launch.py`, `test_app_integration.py`):
+    - `#profiles-pane` width 28 exact; `#params-table` height >= 8 at `(120, 30)` (measured ~11 with `#family-bar`).
+    - `#family-bar` height 3 inside `#editor-pane` (between `#working-title` and `#layer-tabs`): children
+      `#profile-family-select` (`width: 1fr`), `#only-changed-check` (`height: 1; margin-top: 1`), `#btn-family-models` (`width: 11`).
+    - `#profile-family-filter` height 3 inside `#profiles-pane` above `#profile-list`; `#profile-actions` grid stays height 9.
 - Always sanitize exception strings with `clean_error_message` before showing them in toasts or
   single-line status labels (Windows error strings can contain localized non-ASCII text and CRLF).
 

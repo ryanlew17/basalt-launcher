@@ -592,7 +592,10 @@ class ManagedInstance:
                 if profile.server.get("web-port"):
                     info.web_port = int(profile.server["web-port"])
                 try:
-                    cfg = profiles.build_config(profile, base_dir=info.root)
+                    if (profile.family_id or "").strip():
+                        cfg = profiles.build_profile_launch_config(profile, info.root)
+                    else:
+                        cfg = profiles.build_config(profile, base_dir=info.root)
                 except TypeError:
                     cfg = profiles.build_config(profile)
                 if not isinstance(cfg, dict):
@@ -1250,7 +1253,10 @@ class InstanceSupervisor:
                 wp = profile.server.get("web-port")
                 web_port = int(wp) if wp else None
                 try:
-                    cfg = profiles.build_config(profile, base_dir=root)
+                    if (profile.family_id or "").strip():
+                        cfg = profiles.build_profile_launch_config(profile, root)
+                    else:
+                        cfg = profiles.build_config(profile, base_dir=root)
                 except TypeError:
                     cfg = profiles.build_config(profile)
                 cfg = copy.deepcopy(cfg) if isinstance(cfg, dict) else {"version": 2, "models": []}

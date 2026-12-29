@@ -17,6 +17,7 @@ from textual.screen import ModalScreen
 from textual.widget import Widget
 from textual.widgets import (
     Button,
+    Checkbox,
     ContentSwitcher,
     DataTable,
     Input,
@@ -32,7 +33,7 @@ from textual.widgets import (
 from textual.widgets.option_list import Option
 
 from basalt_launcher import paths
-from basalt_launcher.config_io import save_json_with_backup
+from basalt_launcher.config_io import load_jsonc, save_json_with_backup
 from basalt_launcher.doctor import run_config_check, run_doctor
 from basalt_launcher.flags_catalog import FlagCatalog, validate_adapter_spec
 from basalt_launcher.modals import (
@@ -46,8 +47,13 @@ from basalt_launcher.modals import (
 from basalt_launcher.profiles import (
     ADAPTER_ENTRY_OPTIONS,
     build_config,
+    build_family_profile,
     build_launch_command,
+    merge_profile_into_config,
+    profile_belongs_to_family,
+    prune_profile_defaults,
     slugify,
+    value_differs_from_default,
     validate_profile,
 )
 from basalt_launcher.types import (
@@ -59,6 +65,8 @@ from basalt_launcher.types import (
 
 _SERVER_NOTE = "Server-wide options (apply to whole process)"
 _ENGINE_NOTE = "Shared defaults for models (unknown engine flags auto-skipped)"
+_FAMILY_ENGINE_NOTE = "Family shared overrides: applied only to model entries of this family when merging"
+_CHANGED_ONLY_NOTE = "Changed-only: showing values different from defaults (uncheck Changed only to browse all)"
 _EXTRA_WARNING = "Extra CLI args bypass config checks and override config settings."
 _TAB_TO_LAYER = {
     "layer-server": "server",
@@ -202,6 +210,11 @@ class LaunchView(Widget):
         text-style: bold;
         color: $primary;
     }
+    #profile-family-filter {
+        height: 3;
+        width: 100%;
+        margin-bottom: 1;
+    }
     #profile-list {
         height: 1fr;
         width: 100%;
@@ -235,6 +248,33 @@ class LaunchView(Widget):
         color: $primary;
         padding: 0 1;
         background: $panel;
+    }
+    #family-bar {
+        height: 3;
+        width: 100%;
+        layout: horizontal;
+        background: $panel;
+        padding: 0 1;
+        border-bottom: solid #26334a;
+    }
+    #profile-family-select {
+        width: 1fr;
+        min-width: 22;
+        height: 3;
+        margin-right: 1;
+    }
+    #only-changed-check {
+        width: 19;
+        min-width: 18;
+        height: 1;
+        margin-top: 1;
+        margin-right: 1;
+    }
+    #btn-family-models {
+        width: 11;
+        min-width: 11;
+        height: 3;
+        padding: 0 1;
     }
     #layer-tabs {
         height: 2;
@@ -412,6 +452,11 @@ class LaunchView(Widget):
         self._flag_catalog_cache: tuple[str, Any] | None = None
         self._param_row_keys: list[str] = []
         self._recipe_row_keys: list[str] = []
+        self._profile_family_filter: str = "all"
+        self._loading_family_filter = False
+        self._loading_family_select = False
+        self._loading_only_changed = False
+        self._list_seq = 0
 
     # ------------------------------------------------------------------
     # Composition and lifecycle
@@ -429,6 +474,7 @@ class LaunchView(Widget):
         with Horizontal(id="launch-body"):
             with Vertical(id="profiles-pane"):
                 yield Static("Profiles", id="profiles-title", markup=False)
+                yield Select([("All profiles", "all")], value="all", allow_blank=False, id="profile-family-filter")
                 yield OptionList(id="profile-list")
                 with Grid(id="profile-actions"):
                     yield Button("New", id="btn-prof-new")
@@ -440,6 +486,10 @@ class LaunchView(Widget):
 
             with Vertical(id="editor-pane"):
                 yield Static("(loading profiles...)", id="working-title", markup=False)
+                with Horizontal(id="family-bar"):
+                    yield Select([("Global (all models)", "")], value="", allow_blank=False, id="profile-family-select")
+                    yield Checkbox("Changed only", value=False, id="only-changed-check")
+                    yield Button("Models", id="btn-family-models")
                 yield Tabs(
                     Tab("Server", id="layer-server"),
                     Tab("Engine", id="layer-engine"),
@@ -695,6 +745,8 @@ class LaunchView(Widget):
         if self._in_flight or self._unmounted:
             return
         self._in_flight = True
+        self._list_seq += 1
+        seq = self._list_seq
 
         def job() -> None:
             profs: list[EnvironmentProfile] | None = None
@@ -713,6 +765,7 @@ class LaunchView(Widget):
                     preserve_drafts,
                     set(force_ids or set()),
                     set(removed_ids or set()),
+                    seq,
                 )
             elif error:
                 self._call_ui(self._notify, f"Profile load failed: {error}")
@@ -726,8 +779,11 @@ class LaunchView(Widget):
         preserve_drafts: bool = True,
         force_ids: set[str] | None = None,
         removed_ids: set[str] | None = None,
+        seq: int | None = None,
     ) -> None:
         if self._unmounted:
+            return
+        if seq is not None and seq != self._list_seq:
             return
         force = set(force_ids or set())
         removed = set(removed_ids or set())
@@ -740,13 +796,18 @@ class LaunchView(Widget):
             if p.id not in self._drafts or p.id in force or p.id in removed:
                 self._drafts[p.id] = _clone_profile(p)
 
+        visible = self._visible_profiles()
+        visible_ids = {p.id for p in visible}
         target_id: str | None = None
         for cand in (prefer_id, self._active_profile_id, "imported-current-config"):
-            if cand and cand in known_ids:
+            if cand and cand in known_ids and cand in visible_ids:
                 target_id = cand
                 break
+        if target_id is None and visible:
+            target_id = visible[0].id
         if target_id is None and self._profiles:
-            target_id = self._profiles[0].id
+            self._profile_family_filter = "all"
+            target_id = prefer_id if prefer_id in known_ids else self._profiles[0].id
 
         self._refresh_profile_options(target_id)
         if target_id is None:
@@ -760,16 +821,22 @@ class LaunchView(Widget):
         try:
             lst = self.query_one("#profile-list", OptionList)
             sel = self.query_one("#compact-profile-select", Select)
+            ff = self.query_one("#profile-family-filter", Select)
         except Exception:
             return
+        visible = self._visible_profiles()
         target = highlight_id or self._active_profile_id
         self._loading_list = True
         self._loading_compact_select = True
+        self._loading_family_filter = True
         try:
+            fopts = self._family_filter_options()
+            ff.set_options(fopts)
+            ff.value = self._profile_family_filter if self._profile_family_filter in {v for _, v in fopts} else "all"
             lst.clear_options()
             hi: int | None = None
             short_labels: dict[str, str] = {}
-            for i, p in enumerate(self._profiles):
+            for i, p in enumerate(visible):
                 star = "*" if self._is_profile_dirty(p.id) else ""
                 raw_name = "Current config" if p.name == "Current basalt_config.json" else p.name
                 base_short = raw_name if len(raw_name) <= 18 else raw_name[:15] + "..."
@@ -779,9 +846,9 @@ class LaunchView(Widget):
                     hi = i
             if hi is not None:
                 lst.highlighted = hi
-            opts = [(short_labels.get(p.id, p.name[:20]), p.id) for p in self._profiles]
+            opts = [(short_labels.get(p.id, p.name[:20]), p.id) for p in visible]
             sel.set_options(opts or [("(no profiles)", "")])
-            sel.value = target if target in {p.id for p in self._profiles} else (self._profiles[0].id if self._profiles else "")
+            sel.value = target if target in {p.id for p in visible} else (visible[0].id if visible else "")
         finally:
             self.call_after_refresh(self._reset_select_guards)
 
@@ -789,6 +856,9 @@ class LaunchView(Widget):
         self._loading_list = False
         self._loading_compact_select = False
         self._loading_recipe_select = False
+        self._loading_family_filter = False
+        self._loading_family_select = False
+        self._loading_only_changed = False
 
     def _is_profile_dirty(self, profile_id: str | None) -> bool:
         if not profile_id:
@@ -841,12 +911,179 @@ class LaunchView(Widget):
         self._select_profile_index(event.option_index)
 
     def _select_profile_index(self, index: int | None) -> None:
-        if index is None or not (0 <= index < len(self._profiles)):
+        visible = self._visible_profiles()
+        if index is None or not (0 <= index < len(visible)):
             return
-        pid = self._profiles[index].id
+        pid = visible[index].id
         if pid != self._active_profile_id or self._working_profile is None:
             self._activate_profile(pid, sync_list=False)
             self._refresh_profile_options(pid)
+
+    # ------------------------------------------------------------------
+    # Family-scoped profile navigation and linkage
+    # ------------------------------------------------------------------
+
+    def _visible_profiles(self) -> list[EnvironmentProfile]:
+        f = (self._profile_family_filter or "all").strip()
+        if f in ("", "all"):
+            return list(self._profiles)
+        return [p for p in self._profiles if profile_belongs_to_family(p, f)]
+
+    def _family_ids(self) -> list[str]:
+        ids: list[str] = []
+        try:
+            cat = self.app.family_catalog_for(self._catalog_root())
+            for f in list(cat.families()):
+                fid = str(getattr(f, "id", "") or "").strip()
+                if fid and fid not in ids:
+                    ids.append(fid)
+        except Exception:
+            pass
+        for p in self._profiles:
+            fid = (p.family_id or "").strip()
+            if fid and fid not in ids:
+                ids.append(fid)
+        return ids
+
+    def _family_label(self, fid: str) -> str:
+        try:
+            fam = self.app.family_catalog_for(self._catalog_root()).get_family(fid)
+            if fam is not None and getattr(fam, "name", ""):
+                return str(fam.name)
+        except Exception:
+            pass
+        return fid
+
+    def _family_filter_options(self) -> list[tuple[str, str]]:
+        fids = self._family_ids()
+        cur = (self._profile_family_filter or "").strip()
+        if cur and cur != "all" and cur not in fids:
+            fids.append(cur)
+        return [("All profiles", "all")] + [(self._family_label(fid), fid) for fid in fids]
+
+    def filter_family(self, family_id: str | None) -> None:
+        val = str(family_id or "").strip() or "all"
+        self._profile_family_filter = val
+        visible = self._visible_profiles()
+        ids = {p.id for p in visible}
+        target = self._active_profile_id if self._active_profile_id in ids else (visible[0].id if visible else None)
+        if target is not None:
+            self._activate_profile(target, sync_list=True)
+        else:
+            self._active_profile_id = None
+            self._working_profile = None
+            self._refresh_all_panels()
+
+    def set_working_family(self, family_id: str | None) -> None:
+        prof = self._working_profile
+        if prof is None:
+            return
+        fid = (family_id or "").strip()
+        if (prof.family_id or "").strip() == fid:
+            return
+        prof.family_id = fid
+        self._refresh_header()
+        self._rebuild_params_table()
+        self._rebuild_recipe_table()
+        self._refresh_recipe_select()
+        self._refresh_preview_and_validation()
+        self._refresh_profile_options(self._active_profile_id)
+        self._sync_family_bar()
+
+    def _sync_family_bar(self) -> None:
+        prof = self._working_profile
+        cur_fid = (prof.family_id or "").strip() if prof is not None else ""
+        fids = self._family_ids()
+        fopts: list[tuple[str, str]] = [("Global (all models)", "")] + [(self._family_label(fid), fid) for fid in fids]
+        if cur_fid and cur_fid not in {v for _, v in fopts}:
+            fopts.append((cur_fid, cur_fid))
+        try:
+            fsel = self.query_one("#profile-family-select", Select)
+            self._loading_family_select = True
+            fsel.set_options(fopts)
+            fsel.value = cur_fid if cur_fid in {v for _, v in fopts} else ""
+            chk = self.query_one("#only-changed-check", Checkbox)
+            self._loading_only_changed = True
+            chk.value = bool(prof.only_changed) if prof is not None else False
+        except Exception:
+            pass
+        finally:
+            self.call_after_refresh(self._reset_select_guards)
+
+    def open_for_family(self, family_id: str, prefer_profile_id: str | None = None) -> None:
+        fid = (family_id or "").strip()
+        if not fid:
+            self.filter_family("all")
+            return
+        self._list_seq += 1
+
+        def job() -> None:
+            try:
+                store = self.app.profile_store
+                profs = list(store.list(seed=False))
+                fam_profs = [p for p in profs if profile_belongs_to_family(p, fid)]
+                fam_profs.sort(key=lambda p: (0 if (p.family_id or "") == fid else 1, p.name.lower()))
+                created_id: str | None = None
+                if fam_profs:
+                    ids = {p.id for p in fam_profs}
+                    target_id = prefer_profile_id if prefer_profile_id in ids else fam_profs[0].id
+                else:
+                    root = Path(self.app.root)
+                    cat = None
+                    try:
+                        cat = self.app.family_catalog_for(root)
+                    except Exception:
+                        cat = None
+                    cfg_path = root / "basalt_config.json"
+                    if not cfg_path.is_file():
+                        cfg_path = self._default_config_path()
+                    prof = build_family_profile(f"{fid} preset", fid, cfg_path, catalog=cat)
+                    base_id = slugify(family_id) or "family"
+                    cand = base_id
+                    seq = 2
+                    while store.get(cand) is not None:
+                        cand = f"{base_id}-{seq}"
+                        seq += 1
+                    prof.id = cand
+                    prof.only_changed = True
+                    store.save(prof)
+                    created_id = prof.id
+                    target_id = prof.id
+                    profs = list(store.list(seed=False))
+                self._call_ui(self._apply_family_view, fid, target_id, profs, created_id)
+            except Exception as exc:
+                self._call_ui(self._notify, f"Could not open family profiles: {clean_error_message(exc)}")
+
+        self.run_worker(job, thread=True)
+
+    def _apply_family_view(self, family_id: str, prefer_id: str, profs: list[EnvironmentProfile], created_id: str | None = None) -> None:
+        self._profile_family_filter = family_id
+        force = {created_id} if created_id else None
+        self._apply_profile_list(profs, prefer_id=prefer_id, preserve_drafts=True, force_ids=force)
+        self.set_layer("engine")
+
+    def jump_to_family_models(self) -> None:
+        prof = self._working_profile
+        fid = (prof.family_id or "").strip() if prof is not None else ""
+        if not fid or fid == "all":
+            fid = self._profile_family_filter.strip()
+        if not fid or fid == "all":
+            self._notify("Select a model family for this profile first")
+            return
+        fn = getattr(self.app, "open_models_for_family", None)
+        if callable(fn):
+            fn(fid)
+            return
+        sw = getattr(self.app, "switch_tab", None)
+        if callable(sw):
+            sw("models")
+        try:
+            mv = self.app.query_one("#view-models")
+            show = getattr(mv, "show_family", None)
+            if callable(show):
+                show(fid)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     # Layer tabs and parameter tables
@@ -886,8 +1123,7 @@ class LaunchView(Widget):
         if layer in ("server", "engine"):
             self._param_layer = layer
             switcher.current = "pane-params"
-            note = _SERVER_NOTE if layer == "server" else _ENGINE_NOTE
-            self.query_one("#layer-note", Static).update(note)
+            self.query_one("#layer-note", Static).update(self._layer_note_text(layer))
             self._rebuild_params_table()
         elif layer == "models":
             switcher.current = "pane-models"
@@ -934,6 +1170,7 @@ class LaunchView(Widget):
                 return
             flags = self._flag_catalog()
             layer = self._param_layer
+            self.query_one("#layer-note", Static).update(self._layer_note_text(layer))
             if layer == "server":
                 spec_map: dict[str, FlagSpec] = {}
                 for s in flags.server_specs():
@@ -942,15 +1179,30 @@ class LaunchView(Widget):
                     if k not in spec_map:
                         spec_map[k] = flags.get(k) or FlagSpec(key=k, help_text="Custom server setting")
                 keys = sorted(spec_map)
+                if prof.only_changed:
+                    kept_keys: list[str] = []
+                    for k in keys:
+                        v = self._server_value(prof, k)
+                        if v is not None and value_differs_from_default(flags, k, v):
+                            kept_keys.append(k)
+                    keys = kept_keys
             else:
                 seen: dict[str, FlagSpec] = {}
-                for s in list(flags.model_options_specs()) + list(flags.engine_specs()):
-                    if s.key not in seen:
-                        seen[s.key] = s
-                for k in (prof.engine or {}):
-                    if k not in seen and k not in ("model", "alias"):
-                        seen[k] = flags.get(k) or FlagSpec(key=k, help_text="Custom engine setting")
-                keys = sorted(seen, key=lambda k: (0 if k in (prof.engine or {}) else 1, k))
+                if prof.only_changed:
+                    for k, v in (prof.engine or {}).items():
+                        if k in ("model", "alias", "base", "adapter"):
+                            continue
+                        if value_differs_from_default(flags, k, v):
+                            seen[k] = flags.get(k) or FlagSpec(key=k, help_text="Explicit engine setting")
+                    keys = sorted(seen)
+                else:
+                    for s in list(flags.model_options_specs()) + list(flags.engine_specs()):
+                        if s.key not in seen:
+                            seen[s.key] = s
+                    for k in (prof.engine or {}):
+                        if k not in seen and k not in ("model", "alias"):
+                            seen[k] = flags.get(k) or FlagSpec(key=k, help_text="Custom engine setting")
+                    keys = sorted(seen, key=lambda k: (0 if k in (prof.engine or {}) else 1, k))
                 spec_map = seen
 
             source = (prof.server or {}) if layer == "server" else (prof.engine or {})
@@ -1005,6 +1257,16 @@ class LaunchView(Widget):
             self._recipe_index = 0
         return prof.models[self._recipe_index]
 
+    def _layer_note_text(self, layer: str) -> str:
+        prof = self._working_profile
+        if prof is not None and prof.only_changed:
+            return _CHANGED_ONLY_NOTE
+        if layer == "server":
+            return _SERVER_NOTE
+        if layer == "engine" and prof is not None and (prof.family_id or "").strip():
+            return _FAMILY_ENGINE_NOTE
+        return _ENGINE_NOTE
+
     def _rebuild_recipe_table(self) -> None:
         table = self.query_one("#recipe-params-table", DataTable)
         prof = self._working_profile
@@ -1043,6 +1305,18 @@ class LaunchView(Widget):
                         specs[k] = flags.get(k) or FlagSpec(key=k, help_text="Custom entry override")
                 ov_keys = {k for k in (recipe.overrides or {}) if k not in ("model", "alias")}
                 keys = sorted(specs, key=lambda k: (0 if k in ov_keys else 1, k))
+            if prof.only_changed:
+                if recipe.is_adapter:
+                    keys = [
+                        k for k in keys
+                        if k in ("base", "adapter")
+                        or (k in (recipe.overrides or {}) and value_differs_from_default(flags, k, recipe.overrides[k]))
+                    ]
+                else:
+                    keys = [
+                        k for k in keys
+                        if k in (recipe.overrides or {}) and value_differs_from_default(flags, k, recipe.overrides[k])
+                    ]
             for k in keys:
                 spec = specs[k]
                 if needle and needle not in k.lower() and needle not in (spec.help_text or "").lower():
@@ -1078,8 +1352,46 @@ class LaunchView(Widget):
         elif event.input.id == "recipe-filter":
             self._rebuild_recipe_table()
 
+    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        if event.checkbox.id != "only-changed-check" or self._loading_only_changed:
+            return
+        prof = self._working_profile
+        if prof is None:
+            return
+        val = bool(event.value)
+        if prof.only_changed != val:
+            prof.only_changed = val
+            self._refresh_all_panels()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "param-filter":
+            key = (event.value or "").strip()
+            if key and self._working_profile is not None:
+                flags = self._flag_catalog()
+                spec = flags.get(key) if hasattr(flags, "get") else None
+                self._edit_param_key(spec.key if spec is not None else key, self._param_layer)
+        elif event.input.id == "recipe-filter":
+            key = (event.value or "").strip()
+            if key:
+                self._edit_recipe_key(key)
+
     def on_select_changed(self, event: Select.Changed) -> None:
         sid = event.select.id
+        if sid == "profile-family-filter":
+            if self._loading_family_filter or event.value is Select.NULL or event.value != event.select.value:
+                return
+            val = str(event.value)
+            if val != self._profile_family_filter:
+                self.filter_family(val)
+            return
+        if sid == "profile-family-select":
+            if self._loading_family_select or event.value is Select.NULL or event.value is None or event.value != event.select.value:
+                return
+            val = str(event.value)
+            prof = self._working_profile
+            if prof is not None and val != (prof.family_id or ""):
+                self.set_working_family(val)
+            return
         if sid == "recipe-select":
             if self._loading_recipe_select or event.value is Select.NULL or event.value is None or event.value != event.select.value:
                 return
@@ -1297,7 +1609,9 @@ class LaunchView(Widget):
 
     def _show_add_recipe_modal(self, families: list[Any], defaults: dict[str, dict[str, Any]]) -> None:
         options = [(f"{getattr(f, 'name', f.id)} ({f.arch})", f.id) for f in families]
-        default_fam = options[0][1] if options else None
+        prof = self._working_profile
+        prof_fid = (prof.family_id or "") if prof is not None else ""
+        default_fam = prof_fid if prof_fid in {v for _, v in options} else (options[0][1] if options else None)
         fields = [
             FormField("model", "Model path (.basalt)", "", "text", placeholder="Path to model file"),
             FormField("alias", "Alias (optional)", "", "text"),
@@ -1317,7 +1631,7 @@ class LaunchView(Widget):
                 model=model,
                 alias=str(vals.get("alias") or "").strip(),
                 overrides=dict(defaults.get(fid, {})),
-                family_id=fid,
+                family_id=fid or prof_fid,
                 arch=str(getattr(fam, "arch", "") or "") if fam is not None else "",
             )
             self.add_model_recipe(recipe)
@@ -1603,7 +1917,7 @@ class LaunchView(Widget):
         except Exception as exc:
             cmd_text = f"Could not build launch command: {clean_error_message(exc)}"
         try:
-            cfg_text = json.dumps(build_config(prof), indent=2, ensure_ascii=True)
+            cfg_text = json.dumps(self._config_for_preview(prof), indent=2, ensure_ascii=True)
         except Exception as exc:
             cfg_text = f"Could not build config: {clean_error_message(exc)}"
         cmd_view.update(cmd_text)
@@ -1611,6 +1925,7 @@ class LaunchView(Widget):
 
     def _refresh_all_panels(self) -> None:
         self._refresh_header()
+        self._sync_family_bar()
         self._refresh_recipe_select()
         self._rebuild_params_table()
         self._rebuild_recipe_table()
@@ -1663,6 +1978,11 @@ class LaunchView(Widget):
             snapshot.id = slugify(snapshot.name)
         else:
             snapshot.id = slugify(snapshot.id)
+        if snapshot.only_changed:
+            try:
+                prune_profile_defaults(snapshot, self._flag_catalog())
+            except Exception:
+                pass
         target.id = snapshot.id
         prev_active = self._active_profile_id
 
@@ -1708,7 +2028,32 @@ class LaunchView(Widget):
             def job() -> None:
                 try:
                     store = self.app.profile_store
-                    prof = store.profile_from_config(clean, cfg_path)
+                    fam_id = ""
+                    cur_filter = (self._profile_family_filter or "").strip()
+                    if cur_filter and cur_filter != "all":
+                        fam_id = cur_filter
+                    elif self._working_profile is not None and (self._working_profile.family_id or "").strip():
+                        fam_id = self._working_profile.family_id.strip()
+                    else:
+                        try:
+                            cat0 = self.app.family_catalog_for(Path(self.app.root))
+                            raw0 = load_jsonc(cfg_path)
+                            for e0 in (raw0.get("models") or []):
+                                if isinstance(e0, dict) and e0.get("model") and "base" not in e0:
+                                    mp0 = Path(str(e0["model"]))
+                                    mp0 = mp0 if mp0.is_absolute() else (cfg_path.parent / mp0)
+                                    m0 = cat0.inspect_model(str(mp0))
+                                    if getattr(m0, "family_id", ""):
+                                        fam_id = str(m0.family_id)
+                                        break
+                        except Exception:
+                            fam_id = ""
+                    if fam_id:
+                        cat = self.app.family_catalog_for(Path(self.app.root))
+                        prof = build_family_profile(clean, fam_id, cfg_path, catalog=cat)
+                    else:
+                        prof = store.profile_from_config(clean, cfg_path)
+                        prof.only_changed = True
                     base_id = prof.id or slugify(clean)
                     cand = base_id
                     seq = 2
@@ -1901,6 +2246,39 @@ class LaunchView(Widget):
         else:
             self._config_check_job(snapshot)
 
+    def _config_for_preview(self, profile: EnvironmentProfile) -> dict[str, Any]:
+        if (profile.family_id or "").strip():
+            root = Path(profile.basalt_root) if profile.basalt_root else Path(self.app.root)
+            base_cfg_path = root / "basalt_config.json"
+            base_cfg: dict[str, Any] = {}
+            if base_cfg_path.is_file():
+                try:
+                    loaded = load_jsonc(base_cfg_path)
+                    if isinstance(loaded, dict):
+                        base_cfg = loaded
+                except Exception:
+                    base_cfg = {}
+            if base_cfg.get("models"):
+                cat = None
+                try:
+                    cat = self.app.family_catalog_for(root)
+                except Exception:
+                    cat = None
+                flags = None
+                try:
+                    flags = self._flag_catalog()
+                except Exception:
+                    flags = None
+                return merge_profile_into_config(
+                    profile,
+                    base_cfg,
+                    config_dir=base_cfg_path.parent,
+                    flags=flags,
+                    catalog=cat,
+                )
+            return build_config(profile, base_dir=root)
+        return build_config(profile)
+
     def _config_check_job(self, profile: EnvironmentProfile) -> None:
         root = Path(profile.basalt_root) if profile.basalt_root else Path(self.app.root)
         summary = ""
@@ -1908,7 +2286,7 @@ class LaunchView(Widget):
         try:
             with tempfile.TemporaryDirectory(prefix="bl-check-") as tmp:
                 cfg_path = Path(tmp) / "basalt_config.json"
-                cfg = build_config(profile, base_dir=root)
+                cfg = self._config_for_preview(profile)
                 cfg_path.write_text(json.dumps(cfg, indent=2, ensure_ascii=True), encoding="utf-8")
                 res = run_config_check(root, cfg_path)
                 data = getattr(res, "data", None)
@@ -2066,11 +2444,19 @@ class LaunchView(Widget):
         if prof is None:
             return
         target = Path(self.app.root) / "basalt_config.json"
+        is_family = bool((prof.family_id or "").strip())
         if not confirmed:
-            msg = (
-                f"Write '{prof.name}' to {target}?\n"
-                "The existing file is backed up as .prev.json. Restart Basalt after applying."
-            )
+            if is_family:
+                msg = (
+                    f"Merge family '{prof.family_id}' parameters from '{prof.name}' into {target}?\n"
+                    "Other model families and config port stay unchanged. The existing file is backed up as "
+                    ".prev.json. Restart Basalt after applying."
+                )
+            else:
+                msg = (
+                    f"Write '{prof.name}' to {target}?\n"
+                    "The existing file is backed up as .prev.json. Restart Basalt after applying."
+                )
             self._push_modal(
                 ConfirmModal("Apply to config file", msg, confirm_label="Apply", danger=True),
                 lambda ok: self.apply_to_config(confirmed=True) if ok else None,
@@ -2080,7 +2466,27 @@ class LaunchView(Widget):
 
         def job() -> None:
             try:
-                cfg = build_config(snapshot, base_dir=target.parent)
+                if is_family:
+                    base_cfg = load_jsonc(target) if target.is_file() else {}
+                    flags = None
+                    try:
+                        flags = self._flag_catalog()
+                    except Exception:
+                        flags = None
+                    cat = None
+                    try:
+                        cat = self.app.family_catalog_for(target.parent if (target.parent / "docs").is_dir() else Path(self.app.root))
+                    except Exception:
+                        cat = None
+                    cfg = merge_profile_into_config(
+                        snapshot,
+                        base_cfg if isinstance(base_cfg, dict) else {},
+                        config_dir=target.parent,
+                        flags=flags,
+                        catalog=cat,
+                    )
+                else:
+                    cfg = build_config(snapshot, base_dir=target.parent)
                 bak = save_json_with_backup(target, cfg, backup=True)
             except Exception as exc:
                 self._call_ui(self._notify, f"Apply failed: {clean_error_message(exc)}")
@@ -2131,6 +2537,7 @@ class LaunchView(Widget):
             "btn-start-profile": self.start_profile,
             "btn-apply-config": self.apply_to_config,
             "btn-toggle-preview": self.toggle_preview,
+            "btn-family-models": self.jump_to_family_models,
         }
         fn = handlers.get(bid)
         if fn is not None:

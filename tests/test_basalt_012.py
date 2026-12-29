@@ -97,6 +97,11 @@ help = "Budget"
 flag = { value = "auto|N", type = "answer-room", default = "auto", scope = "entry" }
 help = "Answer room"
 
+
+[server.vision]
+flag = { value = "MODE", action = "optional", scope = "entry" }
+help = "Vision mode"
+
 [server.terse]
 flag = { action = "switch", scope = "entry" }
 help = "Terse"

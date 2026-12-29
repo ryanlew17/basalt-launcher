@@ -24,7 +24,7 @@ from basalt_launcher.doctor import run_config_check
 from basalt_launcher.flags_catalog import validate_adapter_spec
 from basalt_launcher.modals import ConfirmModal, ChoiceModal, FormField, FormModal, TextPromptModal
 from basalt_launcher.planner import run_gpu_plan
-from basalt_launcher.profiles import build_config
+from basalt_launcher.profiles import build_config, profile_family_tags
 from basalt_launcher.types import ApiError, GpuPlanResult, ModelMeta, clean_error_message
 from basalt_launcher.widgets import fmt_bytes
 
@@ -1090,6 +1090,7 @@ class ModelsView(Widget):
         self._pending_select_after_write: str | None = None
         self._pending_select_target: str | None = None
         self._last_scanned_metas: list[Any] = []
+        self._family_profiles_summary: dict[str, list[str]] = {}
 
     # ------------------------------------------------------------------ layout
 
@@ -1186,6 +1187,8 @@ class ModelsView(Widget):
             "a": self.open_add_model,
             "g": self.open_gpu_plan,
             "m": self.open_model_actions,
+            "p": self.open_family_profiles,
+            "P": self.open_family_profiles,
             "n": self.open_add_adapter,
             "x": self.open_remove,
             "r": lambda: self.refresh_data(force=True),
@@ -1509,6 +1512,16 @@ class ModelsView(Widget):
                         )
                     )
 
+                fam_profiles_summary: dict[str, list[str]] = {}
+                try:
+                    for prof in self.app.profile_store.list(seed=False):
+                        for tag in profile_family_tags(prof):
+                            fam_profiles_summary.setdefault(tag, []).append(prof.name)
+                    for k in list(fam_profiles_summary):
+                        fam_profiles_summary[k] = sorted(fam_profiles_summary[k])
+                except Exception:
+                    fam_profiles_summary = {}
+
                 for li, row in enumerate(live_rows):
                     if li in used_live:
                         continue
@@ -1539,7 +1552,7 @@ class ModelsView(Widget):
                         )
                     )
 
-                self._post_ui(self._apply_refresh, items, fmap, live_ok, cfg_err, seq)
+                self._post_ui(self._apply_refresh, items, fmap, live_ok, cfg_err, seq, fam_profiles_summary)
             except Exception as exc:
                 self._post_ui(self._apply_refresh_error, clean_error_message(exc))
             finally:
@@ -1640,9 +1653,12 @@ class ModelsView(Widget):
         live_ok: bool,
         cfg_err: str,
         seq: int,
+        fam_profiles_summary: dict[str, list[str]] | None = None,
     ) -> None:
         if self._unmounted or seq < self._applied_seq:
             return
+        if fam_profiles_summary is not None:
+            self._family_profiles_summary = fam_profiles_summary
         self._applied_seq = seq
         self._family_info_map.update(fmap)
         self._live_ok = live_ok
@@ -1965,6 +1981,9 @@ class ModelsView(Widget):
         fam_extra = f" - {fam_name}" if fam_name and fam_name != fid else ""
         fam_tail = f" ({fam_cat})" if fam_cat else ""
         lines.append(("Family", f"{fam_label}{fam_extra}{fam_tail}", C_VALUE))
+        fp_names = self._family_profiles_summary.get(fid or "", [])
+        fp_txt = (f"{len(fp_names)}: " + ", ".join(fp_names[:2]) + ("..." if len(fp_names) > 2 else "")) if fp_names else "none yet (p create)"
+        lines.append(("Family presets", fp_txt, C_VALUE if fp_names else C_MUTED))
         lines.append(("Arch / layout", f"{arch} | {layout_s}", C_VALUE))
         size_b = it.get("size_bytes")
         size_s = fmt_bytes(size_b) if isinstance(size_b, (int, float)) and size_b > 0 else "unknown"
@@ -2008,7 +2027,7 @@ class ModelsView(Widget):
         elif it["state"] == "asleep":
             hint = "Model is asleep: press w (or Wake in m menu) to wake, u to unload."
         else:
-            hint = "Keys: l load | u unload | m menu"
+            hint = "Keys: l load | u unload | p family profiles | m menu"
         lines.append(("Hint", hint, C_MUTED))
 
         out = Text()
@@ -2177,6 +2196,51 @@ class ModelsView(Widget):
             return
         self._launch_client_action("wake", it)
 
+    def open_family_profiles(self) -> None:
+        """Jump to Launch & Profiles scoped to the selected model's family."""
+        it = self._selected_item()
+        if it is None:
+            self._notify("Select a model first")
+            return
+        fid = str(it.get("family_id") or "").strip()
+        if not fid:
+            self._notify("Model family is unknown; inspect or scan the model first")
+            return
+        fn = getattr(self.app, "open_family_profiles", None)
+        if callable(fn):
+            fn(fid)
+            return
+        sw = getattr(self.app, "switch_tab", None)
+        if callable(sw):
+            sw("launch")
+        try:
+            lv = self.app.query_one("#view-launch")
+            lv_fn = getattr(lv, "open_for_family", None)
+            if callable(lv_fn):
+                lv_fn(fid)
+        except Exception:
+            self._notify(f"Profiles linkage requires the full launcher app (family: {fid})")
+
+    def show_family(self, family_id: str) -> None:
+        """Filter/group Models view to a model family (called from Launch & Profiles)."""
+        fid = str(family_id or "").strip()
+        if not fid:
+            return
+        self._group_mode = "family"
+        self._filter_text = fid
+        try:
+            sel = self.query_one("#group-mode", Select)
+            sel.value = "family"
+            inp = self.query_one("#model-filter", Input)
+            inp.value = fid
+        except Exception:
+            pass
+        self._rebuild_tree()
+        for it in self._items:
+            if str(it.get("family_id") or "") == fid:
+                self.select_model(str(it["alias"]))
+                break
+
     @staticmethod
     def _engine_target_alias(it: dict[str, Any]) -> str:
         if it.get("is_adapter") and it.get("base_alias"):
@@ -2337,6 +2401,7 @@ class ModelsView(Widget):
             ("plan", "GPU Plan (dry run)"),
             ("edit", "Edit entry..." if it["in_config"] else "Add to config..."),
             ("add_adapter", "Add adapter entry..."),
+            ("family_profiles", "Family config profiles..." if str(it.get("family_id") or "") else "Family profiles (unknown family)"),
         ]
         if it["in_config"]:
             opts.append(("remove", "Remove from config..."))
@@ -2358,6 +2423,7 @@ class ModelsView(Widget):
                 "plan": self.open_gpu_plan,
                 "edit": self.open_edit_entry if (cur is None or cur["in_config"]) else self.open_add_model,
                 "add_adapter": self.open_add_adapter,
+                "family_profiles": self.open_family_profiles,
                 "remove": self.open_remove,
             }
             fn = dispatch.get(str(choice))

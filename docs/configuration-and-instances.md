@@ -77,10 +77,31 @@ Verified for `Muse-Glimmer-1.5-30B-STQ-3.00bpw-Attn3.50.basalt` (STQ `PAIR1` den
 
 ## 5. Environment Profiles vs raw basalt_config.json
 
-An `EnvironmentProfile` is stored in `data/profiles/<id>.json` and owns its own parameters, port, model recipes, and process options. Two ways to use it:
+An `EnvironmentProfile` is stored in `data/profiles/<id>.json` and owns its own parameters, port, model recipes, and process options. Profiles come in two scopes distinguished by `family_id`:
+
+### 5a. Global profiles (`family_id == ""`)
+
+Full configuration profiles (including legacy profiles and the seeded `imported-current-config` mirror of `basalt_config.json`).
 
 1. Profile / instance-owned config (default): generated into `data/environments/` or `data/instances/<id>/basalt_config.json` with absolute model paths and matching `server.port`. Launching it never modifies `<basalt_root>/basalt_config.json` and keeps totals/logs/backups inside launcher data. When a profile sets `basalt_root`, supervision uses it only if that directory exists (otherwise falls back to the instance's `root` or supervisor root), so stale saved roots from an older Basalt folder do not redirect launches. For non-profile instances whose saved `config_path` no longer exists, start falls back to `<instance_root>/basalt_config.json`.
-2. Apply to config file (explicit action): writes `<basalt_root>/basalt_config.json` (or a chosen target path) after confirmation with `save_json_with_backup`, creating `basalt_config.prev.json` beside it. A running Basalt reads config changes on its next restart.
+2. Apply to config file (explicit action): writes `build_config(profile)` into `<basalt_root>/basalt_config.json` (or a chosen target path) after confirmation with `save_json_with_backup`, creating `basalt_config.prev.json` beside it (replaces the whole `models` list). A running Basalt reads config changes on its next restart.
+
+### 5b. Family-scoped presets (`family_id` non-empty) - configuration follows model families
+
+Family presets solve the "one preset replaces the whole config and the profile list grows unmanageably" problem: each preset belongs to one model family (`family_id` such as `Qwen4-35B-A3B` or `Muse-Glimmer-1.5-30B`) and overlays only that family's parameters.
+
+- **Merge semantics (`merge_profile_into_config`):**
+  - Works on a deep copy of the base config; never mutates caller's `base_cfg` dict. Preserves the target `server.port` and top-level `engine` block (never adds a top-level `engine` key to a minimal config that had none).
+  - Only non-adapter entries (`"base" not in entry`) belonging to `family_id` are updated (matched via `ModelFamilyCatalog.inspect_model(model_path).family_id`, with recipe path fallback). `model` paths and `alias` values on those entries are preserved, adapter entries ride on their base entries untouched, and all other families' entries are left byte-for-byte identical.
+  - Combined parameter dict = `{**shared_entry_overrides_from_prof_engine, **matching_recipe_overrides}` (recipe precedence: generic template recipes with empty `model` and no `alias` first, then `alias` match, then resolved `model` path match). `strip_unsupported` against the entry's `arch` drops non-entry keys and flags the family `arch` does not support (when `flags` catalog has specs).
+  - Explicit non-port `prof.server` keys (and non-None `prof.lazy` / truthy `prof.mock_engine`) merge into `server`; `port` is never overwritten by a family preset on merge. Starting an instance still applies the instance's `info.port` on the generated instance config.
+- **Start behavior (`build_profile_launch_config`):** supervision merges the family preset onto the source `<root>/basalt_config.json` (`profile.basalt_root/basalt_config.json` when valid) so all models in the base config remain routable in the launched server while the target family runs with the preset's settings. Because it always starts from the source config rather than the previous generated instance config, starting repeatedly is idempotent. Relative `model` and `adapter` paths in the merged config are normalized to absolute paths before writing the instance config under `data/instances/<id>/`. CLI `profile apply` uses `merge_profile_into_config` with `.prev.json` backup for family profiles; global profiles still use `build_config`.
+- **`only_changed` ("Changed only" UI checkbox):** stored on `EnvironmentProfile` (`only_changed`, omitted from JSON when False). Defaults to **True** for newly created profiles (`New` button, `open_for_family` auto-create, `build_family_profile`, and `profile create --family`); existing profiles without the field default to False. When True: (a) parameter tables show only non-default values (`value_differs_from_default` against `FlagSpec.default`, keeping explicit values where `default` is unknown; `Models` layer shows recipe overrides plus structural `base`/`adapter` for adapters); (b) `LaunchView.save_profile` prunes values equal to `spec.default` from `server`/`engine`/`overrides` before saving. Pressing Enter in the parameter filter input opens `KeyValueEditModal` for that exact key even when currently hidden by `only_changed`.
+- **Models <-> Profiles linkage UI:**
+  - Models view Overview includes a `Family presets` line summarizing presets associated with the selected model's family (from `profile_family_tags` over `ProfileStore.list(seed=False)`, read in the background refresh worker).
+  - Models shortcut `p` (or `m` actions menu -> `Family config profiles...`) calls `app.open_family_profiles(family_id)` -> switches to Launch & Profiles, sets its family filter to that family, selects an existing preset (or creates `<family> preset` in `ProfileStore` if none exists, with `only_changed=True`), and opens on the `Engine` layer.
+  - Launch editor family bar (`#family-bar`) contains `#profile-family-select` (assigns `family_id` to the working profile), `#only-changed-check` (`Changed only`), and `#btn-family-models` (calls `app.open_models_for_family(fid)` -> `ModelsView.show_family(fid)` which switches group mode to `family`, sets filter text to `family_id`, and selects a model of that family).
+  - Left pane `#profile-family-filter` narrows `#profile-list` display via `_visible_profiles()`; `self._profiles` itself stays unfiltered so CRUD bookkeeping and deletion operate on the complete store list.
 
 ## 6. Multi-instance supervision
 
