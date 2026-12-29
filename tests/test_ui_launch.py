@@ -564,11 +564,20 @@ def test_failing_start_pushes_startup_error_modal_with_full_log(tmp_path: Path, 
         async with _loaded_pilot(ctx, (120, 30)) as (app, view, pilot):
             monkeypatch.setattr(app, "switch_tab", lambda name: switched_tabs.append(name), raising=False)
             view.query_one("#btn-start-profile", Button).press()
-            await settle(pilot, lambda: isinstance(app.screen, StartupErrorModal))
+            await settle(
+                pilot,
+                lambda: isinstance(app.screen, StartupErrorModal)
+                and app.screen.query_one("#startup-error-body").region.height >= 3
+                and app.screen.query_one("#close", Button).region.height >= 3
+                and app.screen.query_one("#close", Button).region.width >= 8
+                and app.screen.query_one("#close", Button).region.y >= 0
+                and app.screen.query_one("#close", Button).region.y
+                + app.screen.query_one("#close", Button).region.height
+                <= app.size.height,
+            )
             modal = app.screen
             assert isinstance(modal, StartupErrorModal)
             err_area = modal.query_one("#startup-error-body")
-            assert err_area.region.height >= 3
             body = err_area.text
             assert "line A" in body and "line B" in body and "full traceback detail line C" in body
             assert str(log_path) in body
@@ -576,13 +585,6 @@ def test_failing_start_pushes_startup_error_modal_with_full_log(tmp_path: Path, 
 
             close_btn = modal.query_one("#close", Button)
             assert str(close_btn.label) == "Close"
-            assert await settle(
-                pilot,
-                lambda: close_btn.region.height >= 3
-                and close_btn.region.width >= 8
-                and 0 <= close_btn.region.y
-                and close_btn.region.y + close_btn.region.height <= app.size.height,
-            )
 
             modal.query_one("#open-logs", Button).press()
             await pilot.pause(0.1)

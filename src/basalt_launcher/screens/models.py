@@ -631,6 +631,13 @@ class AddModelModal(ModalScreen[dict[str, Any] | None]):
         return []
 
     def _try_submit(self) -> None:
+        if self._debounce_timer is not None:
+            try:
+                self._debounce_timer.stop()
+            except Exception:
+                pass
+            self._debounce_timer = None
+        self._inspect_seq += 1
         raw_model = self.query_one("#wiz-model", Input).value
         model_str = _clean_model_input(raw_model)
         if not model_str:
